@@ -363,8 +363,10 @@ What is translated:
   `chat.completion.chunk` events ending with `data: [DONE]` when `stream`
   is true. Text, refusals, `tool_calls`, `finish_reason`, and `usage` are
   filled in. `stream_options.include_usage` adds the usage chunk.
-- A response cut short by a content filter or an output limit finishes with
-  `finish_reason` `content_filter` or `length`, in both modes.
+- A response cut short finishes with `finish_reason` `content_filter` when a
+  content filter stopped it, and `length` for any other reason, in both
+  modes. This holds even when it contains tool calls, whose arguments may
+  be truncated, so the caller is not told to run them.
 - Streamed `tool_calls` carry their full arguments even when upstream sends
   them only with the finished call and not as deltas.
 

@@ -92,3 +92,45 @@ func TestFunctionCallItemsBecomeToolCallsAndFinishWithToolCalls(t *testing.T) {
 				{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Taipei\"}"}},
 				{"id":"call_2","type":"function","function":{"name":"get_time","arguments":"{}"}}]}}]}`)
 }
+
+// finishReason returns the finish_reason of a one-choice completion.
+func finishReason(t *testing.T, completion []byte) string {
+	t.Helper()
+	var c struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(completion, &c); err != nil || len(c.Choices) != 1 {
+		t.Fatalf("completion %s: want one choice", completion)
+	}
+	return c.Choices[0].FinishReason
+}
+
+// A tool call in a response that was cut short can carry truncated
+// arguments. tool_calls would tell the caller to run it.
+func TestAnIncompleteResponseWithAToolCallFinishesWithItsReasonNotToolCalls(t *testing.T) {
+	for reason, want := range map[string]string{
+		"max_output_tokens": "length",
+		"content_filter":    "content_filter",
+	} {
+		got := completion(t, `{"id":"r","status":"incomplete","incomplete_details":{"reason":"`+reason+`"},"output":[
+			{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":"{\"ci","status":"incomplete"}]}`)
+
+		if fr := finishReason(t, got); fr != want {
+			t.Errorf("%s: finish_reason = %q, want %q", reason, fr, want)
+		}
+	}
+}
+
+// An incomplete response is cut short whatever the reason, so a reason
+// the proxy does not know still must not read as a normal stop.
+func TestAnIncompleteResponseWithAnUnknownReasonFinishesWithLength(t *testing.T) {
+	for _, details := range []string{`{"reason":"some_future_reason"}`, `null`} {
+		got := completion(t, `{"id":"r","status":"incomplete","incomplete_details":`+details+`,"output":[]}`)
+
+		if fr := finishReason(t, got); fr != "length" {
+			t.Errorf("incomplete_details %s: finish_reason = %q, want length", details, fr)
+		}
+	}
+}

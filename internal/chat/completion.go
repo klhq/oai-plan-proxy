@@ -19,19 +19,21 @@ type response struct {
 }
 
 // finishReason maps how a response ended to a Chat Completions
-// finish_reason.
+// finish_reason. A response cut short says why before anything else: a
+// tool call in it can carry truncated arguments, and tool_calls would tell
+// the caller to run it.
 func (r *response) finishReason() string {
+	if r.Status == "incomplete" {
+		if r.Incomplete != nil && r.Incomplete.Reason == "content_filter" {
+			return "content_filter"
+		}
+		// max_output_tokens, and any reason not known here, cut the
+		// answer short; length is the closest Chat Completions name.
+		return "length"
+	}
 	for _, it := range r.Output {
 		if it.Type == "function_call" {
 			return "tool_calls"
-		}
-	}
-	if r.Status == "incomplete" && r.Incomplete != nil {
-		switch r.Incomplete.Reason {
-		case "max_output_tokens":
-			return "length"
-		case "content_filter":
-			return "content_filter"
 		}
 	}
 	return "stop"

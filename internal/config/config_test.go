@@ -49,7 +49,7 @@ func TestLoadReadsEnvironmentOverrides(t *testing.T) {
 	}
 
 	want := config.Config{Listen: "0.0.0.0:9000", DataDir: "/srv/proxy", APIKey: "incoming-key", UsageLimitPause: 30 * time.Second,
-		UpstreamIdleTimeout: 5 * time.Minute}
+		UpstreamIdleTimeout: 5 * time.Minute, UpstreamRetries: 2}
 	if cfg != want {
 		t.Fatalf("cfg = %+v, want %+v", cfg, want)
 	}
@@ -168,6 +168,21 @@ func TestUpstreamIdleTimeoutIsADurationOfAtMostAnHour(t *testing.T) {
 		_, err := config.Load(env(map[string]string{config.EnvDataDir: t.TempDir(), config.EnvUpstreamIdleTimeout: value}), nil)
 		if err == nil || !strings.Contains(err.Error(), config.EnvUpstreamIdleTimeout) {
 			t.Errorf("%q: err = %v, want an error naming %s", value, err, config.EnvUpstreamIdleTimeout)
+		}
+	}
+}
+
+func TestUpstreamRetriesIsAWholeNumberUpToFive(t *testing.T) {
+	for value, want := range map[string]int{"": 2, "0": 0, "1": 1, "5": 5} {
+		cfg, err := config.Load(env(map[string]string{config.EnvDataDir: t.TempDir(), config.EnvUpstreamRetries: value}), nil)
+		if err != nil || cfg.UpstreamRetries != want {
+			t.Errorf("%q: UpstreamRetries = %d, err = %v; want %d", value, cfg.UpstreamRetries, err, want)
+		}
+	}
+	for _, value := range []string{"-1", "6", "two", "1.5"} {
+		_, err := config.Load(env(map[string]string{config.EnvDataDir: t.TempDir(), config.EnvUpstreamRetries: value}), nil)
+		if err == nil || !strings.Contains(err.Error(), config.EnvUpstreamRetries) {
+			t.Errorf("%q: err = %v, want an error naming %s", value, err, config.EnvUpstreamRetries)
 		}
 	}
 }

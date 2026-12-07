@@ -34,6 +34,9 @@ type Config struct {
 	// UpstreamIdleTimeout is how long serve waits for upstream to send
 	// anything before it gives up on the request; 0 waits for ever.
 	UpstreamIdleTimeout time.Duration
+	// UpstreamRetries is how many times serve retries a transient upstream
+	// failure before any output; 0 turns retrying off.
+	UpstreamRetries int
 }
 
 // defaultUsageLimitPause is how long serve holds model requests back after
@@ -43,6 +46,13 @@ const defaultUsageLimitPause = 30 * time.Second
 // defaultUpstreamIdleTimeout is how long serve lets upstream send nothing.
 // A reasoning model can think for minutes between events, so it is long.
 const defaultUpstreamIdleTimeout = 5 * time.Minute
+
+// defaultUpstreamRetries is how many times serve retries a transient
+// upstream failure, and maxUpstreamRetries the most it may be set to.
+const (
+	defaultUpstreamRetries = 2
+	maxUpstreamRetries     = 5
+)
 
 // Environment variable names.
 const (
@@ -61,6 +71,8 @@ const (
 	EnvUsageLimitPause = "OAI_PLAN_PROXY_USAGE_LIMIT_PAUSE"
 	// EnvUpstreamIdleTimeout sets how long upstream may send nothing.
 	EnvUpstreamIdleTimeout = "OAI_PLAN_PROXY_UPSTREAM_IDLE_TIMEOUT"
+	// EnvUpstreamRetries sets how many times to retry a transient failure.
+	EnvUpstreamRetries = "OAI_PLAN_PROXY_UPSTREAM_RETRIES"
 )
 
 // Load reads settings through getenv. userConfigDir supplies the base
@@ -103,6 +115,14 @@ func Load(getenv func(string) string, userConfigDir func() (string, error)) (Con
 			return Config{}, fmt.Errorf("%s must be a duration from 0 to 1h such as 5m, not %q", EnvUpstreamIdleTimeout, v)
 		}
 		cfg.UpstreamIdleTimeout = d
+	}
+	cfg.UpstreamRetries = defaultUpstreamRetries
+	if v := getenv(EnvUpstreamRetries); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > maxUpstreamRetries {
+			return Config{}, fmt.Errorf("%s must be a whole number from 0 to %d, not %q", EnvUpstreamRetries, maxUpstreamRetries, v)
+		}
+		cfg.UpstreamRetries = n
 	}
 	switch v := getenv(EnvAllowNoKey); v {
 	case "":

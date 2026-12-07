@@ -208,6 +208,7 @@ OAI_PLAN_PROXY_API_KEY=change-me oai-plan-proxy serve
 | `OAI_PLAN_PROXY_MAX_CONCURRENT` | Model requests in flight at once; `0` means no limit | `0` |
 | `OAI_PLAN_PROXY_USAGE_LIMIT_PAUSE` | How long to answer the usage limit at once when upstream gives no reset time, from `0` to `1h`; `0` turns the pause off | `30s` |
 | `OAI_PLAN_PROXY_UPSTREAM_IDLE_TIMEOUT` | How long upstream may send nothing before the proxy gives up on the request, from `0` to `1h`; `0` waits for ever | `5m` |
+| `OAI_PLAN_PROXY_UPSTREAM_RETRIES` | How many times to retry a transient upstream failure before the caller sees it, from `0` to `5`; `0` turns retrying off | `2` |
 | `OAI_PLAN_PROXY_LOG_FORMAT` | `text` or `json` log records on standard error | `text` |
 
 Clients send the key as `Authorization: Bearer <key>`. `serve` refuses to
@@ -235,6 +236,17 @@ stopped. The request record then carries `error_code=upstream_timeout`.
 Without the timeout, a stalled upstream holds the request, and its
 `OAI_PLAN_PROXY_MAX_CONCURRENT` slot, until the caller gives up.
 
+A request whose upstream answer is 500, 502, 503, or 504, or whose
+connection fails before any answer, is sent again, up to
+`OAI_PLAN_PROXY_UPSTREAM_RETRIES` times. The first retry waits half a
+second and each next one twice as long, or as long as a `Retry-After` of up
+to 5 seconds asks. Nothing has reached the caller yet, so a retry that
+succeeds is unseen, and the request record adds `retries`. The proxy does
+not retry a 4xx answer, the usage limit, an answer with
+`x-should-retry: false` or a longer `Retry-After`, the idle timeout, or a
+failure after output has started. After the last retry the caller gets the
+last failure.
+
 `serve` refreshes the access token at least 60 seconds before it expires.
 The refresh token rotates on every use. The new one is written to disk
 before any request uses the new access token, and a file lock keeps two
@@ -251,7 +263,7 @@ otherwise. It needs no API key. Point your container healthcheck at it.
 
 | `msg` | Level | Attributes |
 |---|---|---|
-| `listening` | info | `addr`, `upstream`, `strict`, `api_key_set`, `allow_no_key`, `max_concurrent`, `usage_limit_pause`, `upstream_idle_timeout`, `login`, `version`, `commit` |
+| `listening` | info | `addr`, `upstream`, `strict`, `api_key_set`, `allow_no_key`, `max_concurrent`, `usage_limit_pause`, `upstream_idle_timeout`, `upstream_retries`, `login`, `version`, `commit` |
 | `no API key` | warn | `addr`, `hint`; at startup with `OAI_PLAN_PROXY_ALLOW_NO_KEY=1` on an open address |
 | `sign-in needed` | warn | `login`, `hint`; at startup when the sign-in is missing or dead |
 | `request` | info, or warn for a status of 500 or more, a usage limit, a concurrency limit, or a stream error | see below |
@@ -273,7 +285,7 @@ When upstream reports the plan's usage, the record adds it for the short
 `usage_primary_resets_at` in RFC 3339, and the same three for
 `usage_secondary`. Watch `usage_secondary_percent` to see the weekly limit
 coming. A usage-limit answer that carries `Retry-After` adds
-`retry_after_s`. A request the proxy answered without asking upstream, because
+`retry_after_s`. A request that needed retries adds `retries`. A request the proxy answered without asking upstream, because
 the limit was already known to hold, adds `paused=true`.
 
 No record carries a token, the `Authorization` header, the API key, the

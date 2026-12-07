@@ -18,6 +18,14 @@ type Event struct {
 	Type string
 }
 
+// Ends reports whether an event of type typ ends a response that upstream
+// answered: response.completed, or response.incomplete when a content filter
+// or an output limit cut the answer short. A failure ends the stream too, but
+// with an error instead of a response.
+func Ends(typ string) bool {
+	return typ == "response.completed" || typ == "response.incomplete"
+}
+
 // EventReader splits a server-sent event stream into events.
 type EventReader struct {
 	r *bufio.Reader

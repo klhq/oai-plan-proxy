@@ -254,3 +254,43 @@ func TestStreamedChatChunksArriveBeforeTheUpstreamFinishes(t *testing.T) {
 		t.Fatalf("chunk = %q, want the finish chunk", got)
 	}
 }
+
+const filteredIncomplete = `{"type":"response.incomplete","response":{"id":"resp_1","created_at":1763800000,"model":"gpt-a","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello"}]}]}}`
+
+func TestAnIncompleteChatCompletionFinishesWithItsReason(t *testing.T) {
+	u := sseUpstream(t, createdEvent, helloDelta, filteredIncomplete)
+	h := proxy(u, &fakeTokens{current: "access-1"}, "")
+
+	rec := post(t, h, "/v1/chat/completions", `{"model":"gpt-a","messages":[{"role":"user","content":"hi"}]}`)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q, want 200", rec.Code, rec.Body.String())
+	}
+	var c struct {
+		Choices []struct {
+			Message      struct{ Content string } `json:"message"`
+			FinishReason string                   `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || len(c.Choices) != 1 {
+		t.Fatalf("body = %q, want one choice", rec.Body.String())
+	}
+	if c.Choices[0].Message.Content != "Hello" || c.Choices[0].FinishReason != "content_filter" {
+		t.Fatalf("choice = %+v, want Hello with finish_reason content_filter", c.Choices[0])
+	}
+}
+
+func TestAnIncompleteChatStreamFinishesWithItsReasonAndDone(t *testing.T) {
+	u := sseUpstream(t, createdEvent, helloDelta, filteredIncomplete)
+	h := proxy(u, &fakeTokens{current: "access-1"}, "")
+
+	rec := post(t, h, "/v1/chat/completions", `{"model":"gpt-a","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+
+	data := chatData(t, rec.Body.String())
+	if len(data) != 4 || data[3] != "[DONE]" {
+		t.Fatalf("stream = %q, want role, content, finish, [DONE]", data)
+	}
+	if !strings.Contains(data[2], `"finish_reason":"content_filter"`) {
+		t.Fatalf("finish chunk = %q, want finish_reason content_filter", data[2])
+	}
+}

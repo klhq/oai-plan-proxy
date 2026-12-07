@@ -86,13 +86,13 @@ func streamChat(w http.ResponseWriter, body io.Reader, s *chat.Streamer) {
 				return
 			}
 		}
-		if ev.Type == "response.completed" {
+		if responses.Ends(ev.Type) {
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		}
 		if flusher != nil && started {
 			flusher.Flush()
 		}
-		if ev.Type == "response.completed" {
+		if responses.Ends(ev.Type) {
 			return
 		}
 	}

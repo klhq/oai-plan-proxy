@@ -365,6 +365,8 @@ What is translated:
   filled in. `stream_options.include_usage` adds the usage chunk.
 - A response cut short by a content filter or an output limit finishes with
   `finish_reason` `content_filter` or `length`, in both modes.
+- Streamed `tool_calls` carry their full arguments even when upstream sends
+  them only with the finished call and not as deltas.
 
 What is not:
 

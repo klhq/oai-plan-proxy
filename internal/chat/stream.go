@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/klhq/oai-plan-proxy/internal/responses"
 )
@@ -12,14 +13,21 @@ type Streamer struct {
 	id, model    string
 	created      int64
 	started      bool
-	// calls maps a function_call item id to its tool_calls index.
-	calls map[string]int
+	// calls maps a function_call item id to the call streamed for it.
+	calls map[string]*streamedCall
+}
+
+// streamedCall is a tool call as far as it has been streamed.
+type streamedCall struct {
+	index int
+	// sent is the arguments streamed so far.
+	sent string
 }
 
 // NewStreamer returns a Streamer. includeUsage adds the usage chunk that
 // stream_options.include_usage asks for.
 func NewStreamer(includeUsage bool) *Streamer {
-	return &Streamer{includeUsage: includeUsage, calls: map[string]int{}}
+	return &Streamer{includeUsage: includeUsage, calls: map[string]*streamedCall{}}
 }
 
 type chunk struct {
@@ -73,32 +81,45 @@ func (s *Streamer) Chunks(ev responses.Event) []json.RawMessage {
 		return s.emit(delta{Content: e.Delta})
 	case "response.output_item.added":
 		var e struct {
-			Item struct {
-				Type   string `json:"type"`
-				ID     string `json:"id"`
-				CallID string `json:"call_id"`
-				Name   string `json:"name"`
-			} `json:"item"`
+			Item callItem `json:"item"`
 		}
 		_ = json.Unmarshal(ev.Data, &e)
 		if e.Item.Type != "function_call" {
 			return nil
 		}
-		i := len(s.calls)
-		s.calls[e.Item.ID] = i
-		return s.emit(delta{ToolCalls: []toolCallDelta{{Index: i, ID: e.Item.CallID, Type: "function",
-			Function: functionDelta{Name: e.Item.Name}}}})
+		return s.open(e.Item, "")
 	case "response.function_call_arguments.delta":
 		var e struct {
 			ItemID string `json:"item_id"`
 			Delta  string `json:"delta"`
 		}
 		_ = json.Unmarshal(ev.Data, &e)
-		i, ok := s.calls[e.ItemID]
+		c, ok := s.calls[e.ItemID]
 		if !ok {
 			return nil
 		}
-		return s.emit(delta{ToolCalls: []toolCallDelta{{Index: i, Function: functionDelta{Arguments: e.Delta}}}})
+		return s.arguments(c, e.Delta)
+	case "response.output_item.done":
+		// Upstream can send a call's arguments here and nowhere else, as
+		// Codex does for parallel calls. Send what the deltas did not.
+		var e struct {
+			Item callItem `json:"item"`
+		}
+		_ = json.Unmarshal(ev.Data, &e)
+		if e.Item.Type != "function_call" {
+			return nil
+		}
+		c, ok := s.calls[e.Item.ID]
+		if !ok {
+			return s.open(e.Item, e.Item.Arguments)
+		}
+		rest, ok := strings.CutPrefix(e.Item.Arguments, c.sent)
+		if !ok || rest == "" {
+			// A mismatch cannot be corrected by appending, and the deltas
+			// already sent cannot be taken back.
+			return nil
+		}
+		return s.arguments(c, rest)
 	case "response.completed", "response.incomplete":
 		var e struct {
 			Response response `json:"response"`
@@ -117,6 +138,30 @@ func (s *Streamer) Chunks(ev responses.Event) []json.RawMessage {
 		return out
 	}
 	return nil
+}
+
+// callItem is the part of a function_call output item the stream reads.
+type callItem struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	CallID    string `json:"call_id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// open starts a tool call at the next index, with any arguments already
+// known.
+func (s *Streamer) open(it callItem, args string) []json.RawMessage {
+	c := &streamedCall{index: len(s.calls), sent: args}
+	s.calls[it.ID] = c
+	return s.emit(delta{ToolCalls: []toolCallDelta{{Index: c.index, ID: it.CallID, Type: "function",
+		Function: functionDelta{Name: it.Name, Arguments: args}}}})
+}
+
+// arguments streams more of c's arguments.
+func (s *Streamer) arguments(c *streamedCall, more string) []json.RawMessage {
+	c.sent += more
+	return s.emit(delta{ToolCalls: []toolCallDelta{{Index: c.index, Function: functionDelta{Arguments: more}}}})
 }
 
 // emit returns the chunk for d, preceded by the role chunk when it is the

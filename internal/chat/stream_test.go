@@ -112,3 +112,83 @@ func TestAnIncompleteResponseEndsWithAFinishChunkCarryingItsReason(t *testing.T)
 	head := `"id":"resp_1","object":"chat.completion.chunk","created":1763800000,"model":"gpt-a"`
 	assertJSON(t, "finish chunk", chunks[2], `{`+head+`,"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`)
 }
+
+const (
+	callAdded = `{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":""}}`
+	callDone  = `{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":"{\"city\":\"Taipei\"}"}}`
+)
+
+// argumentsSent joins the arguments every tool_calls delta for index i
+// carried.
+func argumentsSent(t *testing.T, chunks []json.RawMessage, i int) string {
+	t.Helper()
+	var all string
+	for _, c := range chunks {
+		var ch struct {
+			Choices []struct {
+				Delta struct {
+					ToolCalls []struct {
+						Index    int `json:"index"`
+						Function struct {
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(c, &ch); err != nil {
+			t.Fatalf("chunk %s: %v", c, err)
+		}
+		for _, choice := range ch.Choices {
+			for _, tc := range choice.Delta.ToolCalls {
+				if tc.Index == i {
+					all += tc.Function.Arguments
+				}
+			}
+		}
+	}
+	return all
+}
+
+// Upstream can send a call's arguments only on output_item.done, as Codex
+// does for parallel calls.
+func TestArgumentsThatArriveOnlyWhenTheCallIsDoneAreStreamed(t *testing.T) {
+	chunks := feed(t, false, created, callAdded, callDone)
+
+	if got := argumentsSent(t, chunks, 0); got != `{"city":"Taipei"}` {
+		t.Fatalf("arguments streamed = %q, want the full arguments from output_item.done", got)
+	}
+}
+
+func TestOnlyTheArgumentsNotYetStreamedAreSentWhenTheCallIsDone(t *testing.T) {
+	chunks := feed(t, false, created, callAdded,
+		`{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"city\":"}`,
+		callDone)
+
+	if got := argumentsSent(t, chunks, 0); got != `{"city":"Taipei"}` {
+		t.Fatalf("arguments streamed = %q, want each part once", got)
+	}
+}
+
+func TestACallStreamedInFullSendsNothingMoreWhenDone(t *testing.T) {
+	plain := feed(t, false, created, callAdded,
+		`{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"city\":\"Taipei\"}"}`)
+	withDone := feed(t, false, created, callAdded,
+		`{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"city\":\"Taipei\"}"}`,
+		callDone)
+
+	if len(withDone) != len(plain) {
+		t.Fatalf("output_item.done added chunks %s, want none", withDone[len(plain):])
+	}
+}
+
+func TestACallFirstSeenWhenDoneIsStreamedWhole(t *testing.T) {
+	chunks := feed(t, false, created, callDone)
+
+	if len(chunks) != 2 {
+		t.Fatalf("got %d chunks %s, want role and one tool call", len(chunks), chunks)
+	}
+	head := `"id":"resp_1","object":"chat.completion.chunk","created":1763800000,"model":"gpt-a"`
+	assertJSON(t, "tool call chunk", chunks[1], `{`+head+`,"choices":[{"index":0,"delta":{"tool_calls":[
+		{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Taipei\"}"}}]},"finish_reason":null}]}`)
+}

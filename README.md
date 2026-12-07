@@ -249,8 +249,8 @@ otherwise. It needs no API key. Point your container healthcheck at it.
 
 Each request record carries `method`, `path`, `status`, and `duration_ms`.
 For `/v1/responses` and `/v1/chat/completions` it adds `model`, `stream`,
-and `dropped` when parameters were removed. A completed response adds
-`input_tokens`, `output_tokens`, and `cached_tokens`. An upstream error adds
+and `dropped` when parameters were removed. A completed or incomplete
+response adds `input_tokens`, `output_tokens`, and `cached_tokens`. An upstream error adds
 `upstream_status` and `error_code`. A failure after output started adds
 `stream_error=true`, and a caller that hung up adds `canceled=true`. A
 `/healthz` probe that answers 200 is not logged.
@@ -312,7 +312,10 @@ the fields it has to and passes every other field through unchanged.
 
 With `"stream": true`, the caller receives the upstream events unchanged,
 flushed one at a time. Without it, the caller receives the `response` object
-from the final `response.completed` event as one JSON body.
+from the final `response.completed` event as one JSON body. A response that a
+content filter or an output limit cut short ends with `response.incomplete`
+instead, and the caller receives that `response` object with status 200 and
+`"status": "incomplete"`.
 
 A failure before the first output event returns a real HTTP error status,
 never a 200 stream that carries an error. Once output has started, the
@@ -360,6 +363,8 @@ What is translated:
   `chat.completion.chunk` events ending with `data: [DONE]` when `stream`
   is true. Text, refusals, `tool_calls`, `finish_reason`, and `usage` are
   filled in. `stream_options.include_usage` adds the usage chunk.
+- A response cut short by a content filter or an output limit finishes with
+  `finish_reason` `content_filter` or `length`, in both modes.
 
 What is not:
 

@@ -114,8 +114,8 @@ type chatMessage struct {
 	ToolCalls []chatToolCall `json:"tool_calls,omitempty"`
 }
 
-// Completion turns the response object of a response.completed event into a
-// chat.completion body.
+// Completion turns the response object of a response.completed or
+// response.incomplete event into a chat.completion body.
 func Completion(body []byte) ([]byte, error) {
 	var r response
 	if err := json.Unmarshal(body, &r); err != nil {

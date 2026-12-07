@@ -151,6 +151,20 @@ func TestANonStreamingCallerGetsTheCompletedResponseObject(t *testing.T) {
 	}
 }
 
+// An incomplete response, cut short by a content filter or an output
+// limit, is a normal answer, not a failure.
+func TestANonStreamingCallerGetsTheIncompleteResponseObject(t *testing.T) {
+	want := `{"id":"resp_1","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[{"type":"message","content":[{"type":"output_text","text":"Hel"}]}]}`
+	u := sseUpstream(t, evCreated, evDelta, `{"type":"response.incomplete","response":`+want+`}`)
+	h := proxy(u, &fakeTokens{current: "access-1"}, "")
+
+	rec := post(t, h, "/v1/responses", `{"model":"gpt-5","input":"hi"}`)
+
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("response = %d %q, want 200 with the incomplete response object", rec.Code, rec.Body.String())
+	}
+}
+
 func TestANonStreamingCallerGetsA502WhenTheStreamEndsWithoutCompleting(t *testing.T) {
 	u := sseUpstream(t, evCreated, evDelta)
 	h := proxy(u, &fakeTokens{current: "access-1"}, "")

@@ -93,7 +93,7 @@ func (p *proxy) sendResponses(w http.ResponseWriter, r *http.Request, body []byt
 }
 
 // writeCompleted answers a non-streaming caller with the response object
-// from the upstream response.completed event, rewritten by render.
+// from the upstream event that ends the response, rewritten by render.
 func writeCompleted(w http.ResponseWriter, body io.Reader, render func(response []byte) ([]byte, error)) {
 	events := responses.NewEventReader(body)
 	note := noteOf(w)
@@ -101,7 +101,7 @@ func writeCompleted(w http.ResponseWriter, body io.Reader, render func(response 
 		ev, err := events.Next()
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "server_error", "upstream_incomplete",
-				"the upstream stream ended before response.completed")
+				"the upstream stream ended before the response did")
 			return
 		}
 		note.observe(ev)
@@ -109,7 +109,7 @@ func writeCompleted(w http.ResponseWriter, body io.Reader, render func(response 
 			writeFailure(w, f)
 			return
 		}
-		if ev.Type != "response.completed" {
+		if !responses.Ends(ev.Type) {
 			continue
 		}
 		var done struct {
@@ -181,8 +181,7 @@ func writeUsageLimit(w http.ResponseWriter, f upstreamFailure) {
 // these, so a failure before it can still become a real HTTP error, whatever
 // other event types upstream sends first.
 func startsOutput(typ string) bool {
-	return strings.HasPrefix(typ, "response.output_") ||
-		typ == "response.completed" || typ == "response.incomplete"
+	return strings.HasPrefix(typ, "response.output_") || responses.Ends(typ)
 }
 
 // streamEvents forwards upstream events to a streaming caller, flushing

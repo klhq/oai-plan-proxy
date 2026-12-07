@@ -99,7 +99,7 @@ func (s *Streamer) Chunks(ev responses.Event) []json.RawMessage {
 			return nil
 		}
 		return s.emit(delta{ToolCalls: []toolCallDelta{{Index: i, Function: functionDelta{Arguments: e.Delta}}}})
-	case "response.completed":
+	case "response.completed", "response.incomplete":
 		var e struct {
 			Response response `json:"response"`
 		}

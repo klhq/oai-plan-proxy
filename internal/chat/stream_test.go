@@ -100,3 +100,15 @@ func TestFunctionCallsStreamAsIndexedToolCallDeltas(t *testing.T) {
 		assertJSON(t, fmt.Sprintf("chunk %d", i), chunks[i], want[i])
 	}
 }
+
+func TestAnIncompleteResponseEndsWithAFinishChunkCarryingItsReason(t *testing.T) {
+	incomplete := `{"type":"response.incomplete","response":{"id":"resp_1","created_at":1763800000,"model":"gpt-a","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}}`
+
+	chunks := feed(t, false, created, `{"type":"response.output_text.delta","delta":"Hi"}`, incomplete)
+
+	if len(chunks) != 3 {
+		t.Fatalf("got %d chunks %s, want role, content, finish", len(chunks), chunks)
+	}
+	head := `"id":"resp_1","object":"chat.completion.chunk","created":1763800000,"model":"gpt-a"`
+	assertJSON(t, "finish chunk", chunks[2], `{`+head+`,"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`)
+}

@@ -49,7 +49,7 @@ func (n *requestNote) observe(ev responses.Event) {
 		n.errorCode = f.logCode()
 		return
 	}
-	if ev.Type != "response.completed" {
+	if !responses.Ends(ev.Type) {
 		return
 	}
 	var done struct {

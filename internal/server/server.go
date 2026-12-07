@@ -50,6 +50,12 @@ type Options struct {
 	// UpstreamIdleTimeout, when above 0, gives up on an upstream request
 	// that sends nothing for this long: no answer, or no more of its body.
 	UpstreamIdleTimeout time.Duration
+	// UpstreamRetries is how many times a transient upstream failure is
+	// retried before the caller sees it.
+	UpstreamRetries int
+	// RetryBackoff is the wait before the first retry; each next one
+	// waits twice as long.
+	RetryBackoff time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 }

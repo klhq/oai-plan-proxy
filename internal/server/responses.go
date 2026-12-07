@@ -78,7 +78,7 @@ func (p *proxy) sendResponses(w http.ResponseWriter, r *http.Request, body []byt
 	note := noteOf(w)
 	note.model = sent.Model
 	note.dropped = dropped
-	resp, err := p.send(r.Context(), http.MethodPost, "/responses", body)
+	resp, err := p.send(r.Context(), note, http.MethodPost, "/responses", body)
 	if err != nil {
 		writeSendError(w, err)
 		return nil, false

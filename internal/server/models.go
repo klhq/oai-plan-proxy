@@ -66,7 +66,7 @@ func (p *proxy) getModel(w http.ResponseWriter, r *http.Request) {
 // catalog fetches the plan's listed models. When it returns false it has
 // already answered w.
 func (p *proxy) catalog(w http.ResponseWriter, r *http.Request) ([]model, bool) {
-	resp, err := p.send(r.Context(), http.MethodGet, "/models", nil)
+	resp, err := p.send(r.Context(), noteOf(w), http.MethodGet, "/models", nil)
 	if err != nil {
 		writeSendError(w, err)
 		return nil, false

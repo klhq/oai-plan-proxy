@@ -33,10 +33,13 @@ func copyResponse(w http.ResponseWriter, resp *http.Response) {
 
 // send makes an upstream request with the OAuth access token. A non-nil
 // body is sent as JSON. After an upstream 401 it refreshes the rejected
-// token and retries once.
-func (p *proxy) send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
-	return p.watchIdle(ctx, func(ctx context.Context) (*http.Response, error) {
-		return p.sendWithToken(ctx, method, path, body)
+// token and retries once. A transient failure is retried as UpstreamRetries
+// allows, and note counts those retries.
+func (p *proxy) send(ctx context.Context, note *requestNote, method, path string, body []byte) (*http.Response, error) {
+	return p.sendRetrying(ctx, note, func(ctx context.Context) (*http.Response, error) {
+		return p.watchIdle(ctx, func(ctx context.Context) (*http.Response, error) {
+			return p.sendWithToken(ctx, method, path, body)
+		})
 	})
 }
 

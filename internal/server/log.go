@@ -28,6 +28,8 @@ type requestNote struct {
 	usageLimit bool
 	// retryAfter is the Retry-After the caller got, in seconds.
 	retryAfter int
+	// retries is how many times a transient upstream failure was retried.
+	retries int
 	// paused means the proxy answered at once, without asking upstream,
 	// because the usage limit was already known to hold.
 	paused bool
@@ -91,6 +93,9 @@ func (n *requestNote) attrs() []any {
 	}
 	if n.paused {
 		a = append(a, "paused", true)
+	}
+	if n.retries > 0 {
+		a = append(a, "retries", n.retries)
 	}
 	for _, w := range n.plan {
 		a = append(a, w.attrs()...)

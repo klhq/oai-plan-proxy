@@ -56,6 +56,10 @@ commands:
   version  print the version and build details
 `
 
+// retryBackoff is the wait before serve's first retry of a transient
+// upstream failure. Each next retry waits twice as long.
+const retryBackoff = 500 * time.Millisecond
+
 // shutdownTimeout bounds how long serve waits for in-flight requests.
 const shutdownTimeout = 10 * time.Second
 
@@ -446,6 +450,8 @@ func runServe(ctx context.Context, args []string, env Env) int {
 			// The caller's context also cancels a stalled request, but a
 			// caller without a timeout would hold it for ever.
 			UpstreamIdleTimeout: cfg.UpstreamIdleTimeout,
+			UpstreamRetries:     cfg.UpstreamRetries,
+			RetryBackoff:        retryBackoff,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -460,6 +466,7 @@ func runServe(ctx context.Context, args []string, env Env) int {
 		"max_concurrent", cfg.MaxConcurrent,
 		"usage_limit_pause", cfg.UsageLimitPause.String(),
 		"upstream_idle_timeout", cfg.UpstreamIdleTimeout.String(),
+		"upstream_retries", cfg.UpstreamRetries,
 		"login", string(login),
 		"version", version,
 		"commit", commit)

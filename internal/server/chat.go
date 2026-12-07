@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,8 +61,12 @@ func streamChat(w http.ResponseWriter, body io.Reader, s *chat.Streamer) {
 		ev, err := events.Next()
 		if err != nil {
 			if !started {
-				writeError(w, http.StatusBadGateway, "server_error", "upstream_incomplete",
-					"the upstream stream ended before any output")
+				endOfStream(w, err, "the upstream stream ended before any output")
+				return
+			}
+			if errors.Is(err, errUpstreamIdle) {
+				noteStreamCut(w, err)
+				writeStreamError(w, upstreamFailure{Code: upstreamTimeoutCode, Message: "upstream sent nothing for too long"})
 			}
 			return
 		}

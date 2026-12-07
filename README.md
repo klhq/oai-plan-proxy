@@ -207,6 +207,7 @@ OAI_PLAN_PROXY_API_KEY=change-me oai-plan-proxy serve
 | `OAI_PLAN_PROXY_ALLOW_NO_KEY` | `1` to serve an open address without a key | unset |
 | `OAI_PLAN_PROXY_MAX_CONCURRENT` | Model requests in flight at once; `0` means no limit | `0` |
 | `OAI_PLAN_PROXY_USAGE_LIMIT_PAUSE` | How long to answer the usage limit at once when upstream gives no reset time, from `0` to `1h`; `0` turns the pause off | `30s` |
+| `OAI_PLAN_PROXY_UPSTREAM_IDLE_TIMEOUT` | How long upstream may send nothing before the proxy gives up on the request, from `0` to `1h`; `0` waits for ever | `5m` |
 | `OAI_PLAN_PROXY_LOG_FORMAT` | `text` or `json` log records on standard error | `text` |
 
 Clients send the key as `Authorization: Bearer <key>`. `serve` refuses to
@@ -222,6 +223,17 @@ With `OAI_PLAN_PROXY_MAX_CONCURRENT=<n>`, a `POST /v1/responses` or
 once, with `Retry-After: 1` and the code `concurrency_limit`. It carries no
 `x-should-retry: false`, so a gateway may retry it. Use it to stop one
 runaway caller from spending the plan.
+
+When upstream sends nothing for `OAI_PLAN_PROXY_UPSTREAM_IDLE_TIMEOUT`,
+neither its answer nor the next part of a stream, the proxy gives up on the
+request. The timeout restarts with every part upstream sends, so a long
+answer that keeps streaming is never cut off. Before any output, the caller
+gets 504 with the code `upstream_timeout`. After output has started, a
+`/v1/chat/completions` stream ends with a `data:` error line carrying that
+code and no `data: [DONE]`, and a `/v1/responses` stream ends where it
+stopped. The request record then carries `error_code=upstream_timeout`.
+Without the timeout, a stalled upstream holds the request, and its
+`OAI_PLAN_PROXY_MAX_CONCURRENT` slot, until the caller gives up.
 
 `serve` refreshes the access token at least 60 seconds before it expires.
 The refresh token rotates on every use. The new one is written to disk
@@ -239,7 +251,7 @@ otherwise. It needs no API key. Point your container healthcheck at it.
 
 | `msg` | Level | Attributes |
 |---|---|---|
-| `listening` | info | `addr`, `upstream`, `strict`, `api_key_set`, `allow_no_key`, `max_concurrent`, `usage_limit_pause`, `login`, `version`, `commit` |
+| `listening` | info | `addr`, `upstream`, `strict`, `api_key_set`, `allow_no_key`, `max_concurrent`, `usage_limit_pause`, `upstream_idle_timeout`, `login`, `version`, `commit` |
 | `no API key` | warn | `addr`, `hint`; at startup with `OAI_PLAN_PROXY_ALLOW_NO_KEY=1` on an open address |
 | `sign-in needed` | warn | `login`, `hint`; at startup when the sign-in is missing or dead |
 | `request` | info, or warn for a status of 500 or more, a usage limit, a concurrency limit, or a stream error | see below |

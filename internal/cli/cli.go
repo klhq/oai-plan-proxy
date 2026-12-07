@@ -443,6 +443,9 @@ func runServe(ctx context.Context, args []string, env Env) int {
 			Logger:          logger,
 			MaxConcurrent:   cfg.MaxConcurrent,
 			UsageLimitPause: cfg.UsageLimitPause,
+			// The caller's context also cancels a stalled request, but a
+			// caller without a timeout would hold it for ever.
+			UpstreamIdleTimeout: cfg.UpstreamIdleTimeout,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -456,6 +459,7 @@ func runServe(ctx context.Context, args []string, env Env) int {
 		"allow_no_key", cfg.AllowNoKey,
 		"max_concurrent", cfg.MaxConcurrent,
 		"usage_limit_pause", cfg.UsageLimitPause.String(),
+		"upstream_idle_timeout", cfg.UpstreamIdleTimeout.String(),
 		"login", string(login),
 		"version", version,
 		"commit", commit)

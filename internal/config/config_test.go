@@ -48,7 +48,8 @@ func TestLoadReadsEnvironmentOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := config.Config{Listen: "0.0.0.0:9000", DataDir: "/srv/proxy", APIKey: "incoming-key", UsageLimitPause: 30 * time.Second}
+	want := config.Config{Listen: "0.0.0.0:9000", DataDir: "/srv/proxy", APIKey: "incoming-key", UsageLimitPause: 30 * time.Second,
+		UpstreamIdleTimeout: 5 * time.Minute}
 	if cfg != want {
 		t.Fatalf("cfg = %+v, want %+v", cfg, want)
 	}
@@ -152,6 +153,21 @@ func TestUsageLimitPauseIsADurationOfAtMostAnHour(t *testing.T) {
 		_, err := config.Load(env(map[string]string{config.EnvDataDir: t.TempDir(), config.EnvUsageLimitPause: value}), nil)
 		if err == nil || !strings.Contains(err.Error(), config.EnvUsageLimitPause) {
 			t.Errorf("%q: err = %v, want an error naming %s", value, err, config.EnvUsageLimitPause)
+		}
+	}
+}
+
+func TestUpstreamIdleTimeoutIsADurationOfAtMostAnHour(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 5 * time.Minute, "0": 0, "90s": 90 * time.Second, "10m": 10 * time.Minute, "1h": time.Hour} {
+		cfg, err := config.Load(env(map[string]string{config.EnvDataDir: t.TempDir(), config.EnvUpstreamIdleTimeout: value}), nil)
+		if err != nil || cfg.UpstreamIdleTimeout != want {
+			t.Errorf("%q: UpstreamIdleTimeout = %v, err = %v; want %v", value, cfg.UpstreamIdleTimeout, err, want)
+		}
+	}
+	for _, value := range []string{"-1s", "never", "300", "61m"} {
+		_, err := config.Load(env(map[string]string{config.EnvDataDir: t.TempDir(), config.EnvUpstreamIdleTimeout: value}), nil)
+		if err == nil || !strings.Contains(err.Error(), config.EnvUpstreamIdleTimeout) {
+			t.Errorf("%q: err = %v, want an error naming %s", value, err, config.EnvUpstreamIdleTimeout)
 		}
 	}
 }

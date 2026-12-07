@@ -35,6 +35,12 @@ func copyResponse(w http.ResponseWriter, resp *http.Response) {
 // body is sent as JSON. After an upstream 401 it refreshes the rejected
 // token and retries once.
 func (p *proxy) send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	return p.watchIdle(ctx, func(ctx context.Context) (*http.Response, error) {
+		return p.sendWithToken(ctx, method, path, body)
+	})
+}
+
+func (p *proxy) sendWithToken(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	tok, err := p.opts.Tokens.AccessToken(ctx)
 	if err != nil {
 		return nil, err
@@ -117,6 +123,10 @@ func (p *proxy) authorized(r *http.Request) bool {
 func writeSendError(w http.ResponseWriter, err error) {
 	if errors.Is(err, tokens.ErrSignInDead) {
 		writeNoLogin(w, auth.StateDead)
+		return
+	}
+	if errors.Is(err, errUpstreamIdle) {
+		writeUpstreamTimeout(w)
 		return
 	}
 	writeError(w, http.StatusBadGateway, "server_error", "upstream_unavailable", err.Error())

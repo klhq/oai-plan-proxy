@@ -100,8 +100,7 @@ func writeCompleted(w http.ResponseWriter, body io.Reader, render func(response 
 	for {
 		ev, err := events.Next()
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "server_error", "upstream_incomplete",
-				"the upstream stream ended before the response did")
+			endOfStream(w, err, "the upstream stream ended before the response did")
 			return
 		}
 		note.observe(ev)
@@ -193,8 +192,7 @@ func streamEvents(w http.ResponseWriter, body io.Reader) {
 	for {
 		ev, err := events.Next()
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "server_error", "upstream_incomplete",
-				"the upstream stream ended before any output")
+			endOfStream(w, err, "the upstream stream ended before any output")
 			return
 		}
 		note.observe(ev)
@@ -225,6 +223,7 @@ func streamEvents(w http.ResponseWriter, body io.Reader) {
 		}
 		ev, err := events.Next()
 		if err != nil {
+			noteStreamCut(w, err)
 			return
 		}
 		note.observe(ev)

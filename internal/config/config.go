@@ -31,11 +31,18 @@ type Config struct {
 	// UsageLimitPause is how long serve answers the usage limit at once after
 	// upstream reports it with no reset time; 0 turns the pause off.
 	UsageLimitPause time.Duration
+	// UpstreamIdleTimeout is how long serve waits for upstream to send
+	// anything before it gives up on the request; 0 waits for ever.
+	UpstreamIdleTimeout time.Duration
 }
 
 // defaultUsageLimitPause is how long serve holds model requests back after
 // upstream reports the usage limit with no reset time.
 const defaultUsageLimitPause = 30 * time.Second
+
+// defaultUpstreamIdleTimeout is how long serve lets upstream send nothing.
+// A reasoning model can think for minutes between events, so it is long.
+const defaultUpstreamIdleTimeout = 5 * time.Minute
 
 // Environment variable names.
 const (
@@ -52,6 +59,8 @@ const (
 	// EnvUsageLimitPause sets how long to hold back model requests after the
 	// usage limit.
 	EnvUsageLimitPause = "OAI_PLAN_PROXY_USAGE_LIMIT_PAUSE"
+	// EnvUpstreamIdleTimeout sets how long upstream may send nothing.
+	EnvUpstreamIdleTimeout = "OAI_PLAN_PROXY_UPSTREAM_IDLE_TIMEOUT"
 )
 
 // Load reads settings through getenv. userConfigDir supplies the base
@@ -86,6 +95,14 @@ func Load(getenv func(string) string, userConfigDir func() (string, error)) (Con
 			return Config{}, fmt.Errorf("%s must be a duration from 0 to 1h such as 30s, not %q", EnvUsageLimitPause, v)
 		}
 		cfg.UsageLimitPause = d
+	}
+	cfg.UpstreamIdleTimeout = defaultUpstreamIdleTimeout
+	if v := getenv(EnvUpstreamIdleTimeout); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 || d > time.Hour {
+			return Config{}, fmt.Errorf("%s must be a duration from 0 to 1h such as 5m, not %q", EnvUpstreamIdleTimeout, v)
+		}
+		cfg.UpstreamIdleTimeout = d
 	}
 	switch v := getenv(EnvAllowNoKey); v {
 	case "":

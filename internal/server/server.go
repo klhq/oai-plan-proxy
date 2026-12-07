@@ -47,6 +47,9 @@ type Options struct {
 	// upstream reports the plan's usage spent. The pause lasts until the
 	// reset time upstream gives, or this long when it gives none.
 	UsageLimitPause time.Duration
+	// UpstreamIdleTimeout, when above 0, gives up on an upstream request
+	// that sends nothing for this long: no answer, or no more of its body.
+	UpstreamIdleTimeout time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 }

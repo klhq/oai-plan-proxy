@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -77,6 +78,10 @@ func (p *proxy) catalog(w http.ResponseWriter, r *http.Request) ([]model, bool) 
 	}
 	var cat planCatalog
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxCatalog)).Decode(&cat); err != nil {
+		if errors.Is(err, errUpstreamIdle) {
+			writeUpstreamTimeout(w)
+			return nil, false
+		}
 		writeError(w, http.StatusBadGateway, "server_error", "upstream_invalid",
 			"the upstream model catalog could not be read: "+err.Error())
 		return nil, false

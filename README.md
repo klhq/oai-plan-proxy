@@ -1,5 +1,9 @@
 # oai-plan-proxy
 
+[![CI](https://github.com/klhq/oai-plan-proxy/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/klhq/oai-plan-proxy/actions/workflows/ci.yml)
+[![Docker pulls](https://img.shields.io/docker/pulls/klhq/oai-plan-proxy)](https://hub.docker.com/r/klhq/oai-plan-proxy)
+[![Image size](https://img.shields.io/docker/image-size/klhq/oai-plan-proxy/latest)](https://hub.docker.com/r/klhq/oai-plan-proxy/tags)
+
 A self-hosted proxy that serves an OpenAI-compatible API from your ChatGPT
 plan. It signs in with the Sign in with ChatGPT flow for open-source tools,
 keeps the sign-in alive, and serves `/v1/models`, `/v1/responses`, and

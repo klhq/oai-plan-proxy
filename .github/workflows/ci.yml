@@ -30,6 +30,20 @@ jobs:
       - run: go vet ./...
       - run: go test -race -timeout 90s ./...
 
+  # Runs the official openai-python SDK against the proxy in front of a
+  # scripted upstream, so the SDK itself judges whether each answer reads.
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: openai-python tests
+        working-directory: test/sdk
+        run: uv run --locked pytest
+
   govulncheck:
     runs-on: ubuntu-latest
     steps:

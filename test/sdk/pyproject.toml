@@ -1,0 +1,17 @@
+# The openai-python contract tests. See README.md in this folder.
+[project]
+name = "oai-plan-proxy-sdk-tests"
+version = "0"
+requires-python = ">=3.13"
+# Pinned on purpose: a new SDK release is taken in its own pull request, so
+# a change in how the SDK reads answers shows up as that change.
+dependencies = [
+    "openai==3.66.0",
+    "pytest==9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"

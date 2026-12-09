@@ -8,3 +8,8 @@
 
 # Internal planning docs, never published
 docs/sdd/
+
+# SDK test environment
+/test/sdk/.venv/
+__pycache__/
+.pytest_cache/

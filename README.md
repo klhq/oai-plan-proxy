@@ -424,6 +424,31 @@ oai-plan-proxy logout
 If the revocation fails, the credentials stay so you can run `logout` again.
 The `host_id` file stays in every case.
 
+## Contributing
+
+`go test ./...` runs the unit tests and needs nothing but Go.
+
+The tests in `test/sdk` check the proxy's answers with the official
+[openai-python](https://github.com/openai/openai-python) SDK, so the client
+most callers use decides whether an answer reads, not our own reading of the
+API. They need Go and [uv](https://docs.astral.sh/uv/):
+
+```bash
+cd test/sdk
+uv run pytest
+```
+
+The tests build the Go program in that folder, which serves the proxy on a
+local port in front of a fake upstream. Nothing signs in or reaches OpenAI.
+The fake upstream plays a scripted answer chosen by the request's model
+name, such as `text`, `parallel-tools`, or `usage-limit-http`; the list is
+in `test/sdk/upstream.go`. To add a case, add a scenario there and a test
+that asks for it on both routes.
+
+The SDK version is pinned in `test/sdk/uv.lock`. Dependabot proposes each
+new release in its own pull request, so a change in how the SDK reads
+answers shows up there. CI runs these tests on every pull request.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for how to report a vulnerability, what the

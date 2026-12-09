@@ -1,5 +1,6 @@
 # The module has no dependencies outside the standard library, so only the
-# workflow actions and the Dockerfile base images are tracked.
+# workflow actions, the Dockerfile base images and the pinned openai-python
+# of the SDK tests are tracked.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,5 +12,9 @@ updates:
         patterns: ["*"]
   - package-ecosystem: docker
     directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: uv
+    directory: /test/sdk
     schedule:
       interval: monthly

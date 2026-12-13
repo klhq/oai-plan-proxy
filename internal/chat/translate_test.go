@@ -87,6 +87,17 @@ func TestArrayContentKeepsEachTextPart(t *testing.T) {
 		{"role":"user","content":[{"type":"input_text","text":"one"},{"type":"input_text","text":"two"}]}]`)
 }
 
+func TestThePromptCacheKeyIsKept(t *testing.T) {
+	tr := translate(t, `{"model":"m","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"thread-1"}`)
+
+	if got := string(fields(t, tr.Body)["prompt_cache_key"]); got != `"thread-1"` {
+		t.Errorf("prompt_cache_key = %s, want \"thread-1\"", got)
+	}
+	if len(tr.Dropped) != 0 {
+		t.Errorf("Dropped = %v, want none", tr.Dropped)
+	}
+}
+
 func TestFieldsWithoutAResponsesEquivalentAreDroppedAndListed(t *testing.T) {
 	tr := translate(t, `{"model":"m","messages":[{"role":"user","content":"hi"}],
 		"max_tokens":10,"max_completion_tokens":20,"stop":["x"],"seed":1,"future_knob":true,

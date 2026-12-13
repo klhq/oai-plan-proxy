@@ -18,6 +18,7 @@ var kept = map[string]bool{
 	"model": true, "service_tier": true, "parallel_tool_calls": true,
 	"tools": true, "tool_choice": true, "response_format": true,
 	"reasoning_effort": true, "store": true, "stream": true,
+	"prompt_cache_key": true,
 }
 
 // Translation is a Chat Completions request rewritten as a Responses request.

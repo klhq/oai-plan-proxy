@@ -385,8 +385,8 @@ What is translated:
 - Assistant `tool_calls` and `tool` messages become `function_call` and
   `function_call_output` items.
 - `function` tools, `tool_choice`, `parallel_tool_calls`,
-  `response_format`, `reasoning_effort`, and `service_tier` map to their
-  Responses equivalents.
+  `response_format`, `reasoning_effort`, `prompt_cache_key`, and
+  `service_tier` map to their Responses equivalents.
 - The answer comes back as `chat.completion`, or as
   `chat.completion.chunk` events ending with `data: [DONE]` when `stream`
   is true. Text, refusals, `tool_calls`, `finish_reason`, and `usage` are

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -99,6 +100,14 @@ func (p *proxy) do(ctx context.Context, method, path string, body []byte, tok st
 		if path == "/responses" {
 			req.Header.Set("OpenAI-Beta", "responses=experimental")
 			req.Header.Set("Accept", "text/event-stream")
+			// The backend caches reliably only with the key in both
+			// places; sendResponses has put it in the body.
+			var sent struct {
+				Key string `json:"prompt_cache_key"`
+			}
+			if json.Unmarshal(body, &sent) == nil && sent.Key != "" {
+				req.Header.Set("session-id", sent.Key)
+			}
 		}
 	}
 	if body != nil {

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,5 +104,60 @@ func TestResponsesOnCodexCarryTheCodexHeaders(t *testing.T) {
 		if got := h.Get(k); got != v {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
+	}
+}
+
+func completedStream(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"output\":[]}}\n\n"))
+}
+
+func TestModelRequestsOnCodexSendOneCacheKeyInTheBodyAndHeader(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/responses", `{"model":"m","instructions":"be brief","input":"hi"}`},
+		{"/v1/chat/completions", `{"model":"m","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}]}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			u := newHeaderUpstream(t, completedStream)
+			rec := httptest.NewRecorder()
+
+			codexProxy(u).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d, body %s", rec.Code, rec.Body.String())
+			}
+			_, h, body := u.last()
+			var sent struct {
+				Key          string  `json:"prompt_cache_key"`
+				Instructions *string `json:"instructions"`
+			}
+			if err := json.Unmarshal([]byte(body), &sent); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(sent.Key, "opp-") || h.Get("session-id") != sent.Key {
+				t.Errorf("prompt_cache_key %q, session-id %q; want one derived key in both", sent.Key, h.Get("session-id"))
+			}
+			if sent.Instructions != nil {
+				t.Errorf("instructions reached upstream: %s", body)
+			}
+		})
+	}
+}
+
+func TestModelRequestsOnOpenAIGetNoCacheKeyOrSessionHeader(t *testing.T) {
+	u := newHeaderUpstream(t, completedStream)
+	h := server.New(server.Options{
+		Login:    fakeLogin{state: auth.StateValid},
+		Tokens:   &fakeTokens{current: "tok-1"},
+		Upstream: u.URL + "/v1",
+		Client:   u.Client(),
+	})
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"m","instructions":"be brief","input":"hi"}`)))
+
+	_, hdr, body := u.last()
+	if rec.Code != http.StatusOK || strings.Contains(body, "prompt_cache_key") || !strings.Contains(body, `"instructions"`) || hdr.Get("session-id") != "" {
+		t.Fatalf("status %d, session-id %q, body %s", rec.Code, hdr.Get("session-id"), body)
 	}
 }

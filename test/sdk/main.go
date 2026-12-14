@@ -41,10 +41,12 @@ func (validLogin) State() auth.State { return auth.StateValid }
 
 type fixedToken struct{}
 
-func (fixedToken) AccessToken(context.Context) (string, error) { return accessToken, nil }
+var session = auth.Session{AccessToken: accessToken, Backend: auth.BackendOpenAI}
 
-func (fixedToken) RefreshRejected(context.Context, string) (string, error) {
-	return accessToken, nil
+func (fixedToken) AccessToken(context.Context) (auth.Session, error) { return session, nil }
+
+func (fixedToken) RefreshRejected(context.Context, string) (auth.Session, error) {
+	return session, nil
 }
 
 func main() {

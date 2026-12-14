@@ -16,12 +16,13 @@ type LoginReporter interface {
 	State() auth.State
 }
 
-// TokenSource hands out OAuth access tokens for upstream requests.
+// TokenSource hands out OAuth access tokens for upstream requests, each
+// with the backend and account of the sign-in it came from.
 type TokenSource interface {
-	AccessToken(ctx context.Context) (string, error)
+	AccessToken(ctx context.Context) (auth.Session, error)
 	// RefreshRejected handles an upstream 401 for the token rejected and
-	// returns the token to retry with.
-	RefreshRejected(ctx context.Context, rejected string) (string, error)
+	// returns the session to retry with.
+	RefreshRejected(ctx context.Context, rejected string) (auth.Session, error)
 }
 
 // Options configures the HTTP handler.
@@ -33,9 +34,6 @@ type Options struct {
 	// CodexUpstream is the Codex backend base URL, such as
 	// https://chatgpt.com/backend-api/codex.
 	CodexUpstream string
-	// Account reports the stored sign-in's backend and ChatGPT account
-	// for each upstream request. Nil means the openai backend.
-	Account func() (auth.Backend, string)
 	// Client sends upstream requests. It must not set an overall timeout,
 	// because response streams run for minutes.
 	Client *http.Client

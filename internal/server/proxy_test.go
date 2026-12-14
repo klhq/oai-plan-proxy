@@ -24,20 +24,32 @@ type fakeTokens struct {
 	rejected []string
 	// err, when set, is returned by AccessToken.
 	err error
+	// backend and account describe the sign-in the tokens belong to. An
+	// empty backend means openai.
+	backend auth.Backend
+	account string
 }
 
-func (f *fakeTokens) AccessToken(context.Context) (string, error) {
+func (f *fakeTokens) session(tok string) auth.Session {
+	b := f.backend
+	if b == "" {
+		b = auth.BackendOpenAI
+	}
+	return auth.Session{AccessToken: tok, Backend: b, AccountID: f.account}
+}
+
+func (f *fakeTokens) AccessToken(context.Context) (auth.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.current, f.err
+	return f.session(f.current), f.err
 }
 
-func (f *fakeTokens) RefreshRejected(_ context.Context, rejected string) (string, error) {
+func (f *fakeTokens) RefreshRejected(_ context.Context, rejected string) (auth.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rejected = append(f.rejected, rejected)
 	f.current = f.next
-	return f.current, nil
+	return f.session(f.current), nil
 }
 
 // upstreamCall is one request the fake upstream received.

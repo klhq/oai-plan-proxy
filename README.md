@@ -185,9 +185,10 @@ On the Codex backend:
 - Every `/v1/responses` and `/v1/chat/completions` request carries a
   cache key, both as `prompt_cache_key` and in the `session-id` header.
   The caller's `prompt_cache_key` is used when it sends one. Otherwise the
-  proxy derives one from the model and the developer (or system) messages
-  that open the input, so every turn of a conversation, and every request
-  with the same system prompt, shares a key.
+  proxy derives one: `opp-` followed by the first 32 hex characters of a
+  SHA-256 over the model and the developer (or system) messages that open
+  the input. Every turn of a conversation, and every request with the same
+  system prompt, then shares a key.
 - A top-level `instructions` string is sent as the first developer
   message, because the backend places `instructions` after the input,
   which would change the cached prefix on every turn.

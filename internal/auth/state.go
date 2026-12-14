@@ -26,3 +26,13 @@ const (
 	// Codex backend.
 	BackendCodex Backend = "codex"
 )
+
+// Session is an access token together with the sign-in it belongs to, read
+// as one snapshot so a request never pairs one sign-in's token with
+// another's backend or account.
+type Session struct {
+	AccessToken string
+	Backend     Backend
+	// AccountID is the ChatGPT account on the codex backend.
+	AccountID string
+}

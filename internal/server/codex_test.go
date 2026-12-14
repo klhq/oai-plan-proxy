@@ -52,10 +52,9 @@ func (u *headerUpstream) last() (string, http.Header, string) {
 func codexProxy(u *headerUpstream) http.Handler {
 	return server.New(server.Options{
 		Login:         fakeLogin{state: auth.StateValid},
-		Tokens:        &fakeTokens{current: "tok-1"},
+		Tokens:        &fakeTokens{current: "tok-1", backend: auth.BackendCodex, account: "account-1"},
 		Upstream:      "http://127.0.0.1:1/v1",
 		CodexUpstream: u.URL + "/backend-api/codex",
-		Account:       func() (auth.Backend, string) { return auth.BackendCodex, "account-1" },
 		Client:        u.Client(),
 	})
 }
@@ -159,5 +158,43 @@ func TestModelRequestsOnOpenAIGetNoCacheKeyOrSessionHeader(t *testing.T) {
 	_, hdr, body := u.last()
 	if rec.Code != http.StatusOK || strings.Contains(body, "prompt_cache_key") || !strings.Contains(body, `"instructions"`) || hdr.Get("session-id") != "" {
 		t.Fatalf("status %d, session-id %q, body %s", rec.Code, hdr.Get("session-id"), body)
+	}
+}
+
+func TestARequestUsesTheBackendAndAccountOfTheTokenItSends(t *testing.T) {
+	u := newHeaderUpstream(t, planModels(`{"models":[]}`))
+	h := server.New(server.Options{
+		Login:         fakeLogin{state: auth.StateValid},
+		Tokens:        &fakeTokens{current: "tok-2", backend: auth.BackendCodex, account: "account-2"},
+		Upstream:      "http://127.0.0.1:1/v1",
+		CodexUpstream: u.URL + "/backend-api/codex",
+		Client:        u.Client(),
+	})
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+
+	_, hdr, _ := u.last()
+	if rec.Code != http.StatusOK || hdr.Get("chatgpt-account-id") != "account-2" || hdr.Get("Authorization") != "Bearer tok-2" {
+		t.Fatalf("status %d, headers %v", rec.Code, hdr)
+	}
+}
+
+func TestACallersCacheKeyReachesTheCodexBodyAndHeader(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/responses", `{"model":"m","prompt_cache_key":"caller-key","input":"hi"}`},
+		{"/v1/chat/completions", `{"model":"m","prompt_cache_key":"caller-key","messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			u := newHeaderUpstream(t, completedStream)
+			rec := httptest.NewRecorder()
+
+			codexProxy(u).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+
+			_, h, body := u.last()
+			if rec.Code != http.StatusOK || h.Get("session-id") != "caller-key" || !strings.Contains(body, `"prompt_cache_key":"caller-key"`) {
+				t.Fatalf("status %d, session-id %q, body %s", rec.Code, h.Get("session-id"), body)
+			}
+		})
 	}
 }

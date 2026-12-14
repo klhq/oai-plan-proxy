@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/klhq/oai-plan-proxy/internal/auth"
+	"github.com/klhq/oai-plan-proxy/internal/responses"
 	"github.com/klhq/oai-plan-proxy/internal/tokens"
 )
 
@@ -29,14 +29,6 @@ const codexClientVersion = "1.0.0"
 
 // codexOriginator names this proxy to the Codex backend.
 const codexOriginator = "oai-plan-proxy"
-
-// account reports the sign-in's backend and ChatGPT account.
-func (p *proxy) account() (auth.Backend, string) {
-	if p.opts.Account == nil {
-		return auth.BackendOpenAI, ""
-	}
-	return p.opts.Account()
-}
 
 // copyResponse copies an upstream answer's status, Content-Type and body.
 func copyResponse(w http.ResponseWriter, resp *http.Response) {
@@ -60,56 +52,58 @@ func (p *proxy) send(ctx context.Context, note *requestNote, method, path string
 }
 
 func (p *proxy) sendWithToken(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
-	tok, err := p.opts.Tokens.AccessToken(ctx)
+	sess, err := p.opts.Tokens.AccessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := p.do(ctx, method, path, body, tok)
+	resp, err := p.do(ctx, method, path, body, sess)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, err
 	}
 	resp.Body.Close()
-	tok, err = p.opts.Tokens.RefreshRejected(ctx, tok)
+	sess, err = p.opts.Tokens.RefreshRejected(ctx, sess.AccessToken)
 	if err != nil {
 		return nil, err
 	}
-	return p.do(ctx, method, path, body, tok)
+	return p.do(ctx, method, path, body, sess)
 }
 
-func (p *proxy) do(ctx context.Context, method, path string, body []byte, tok string) (*http.Response, error) {
+// do sends one upstream request for the sign-in in sess. The upstream,
+// account and body shape all follow sess, so a sign-in that changes between
+// attempts never mixes with the one before it.
+func (p *proxy) do(ctx context.Context, method, path string, body []byte, sess auth.Session) (*http.Response, error) {
+	base := p.opts.Upstream
+	header := http.Header{}
+	if sess.Backend == auth.BackendCodex {
+		base = p.opts.CodexUpstream
+		header.Set("chatgpt-account-id", sess.AccountID)
+		header.Set("originator", codexOriginator)
+		switch path {
+		case "/models":
+			path += "?client_version=" + codexClientVersion
+		case "/responses":
+			var key string
+			var err error
+			if body, key, err = responses.ForCodex(body); err != nil {
+				return nil, err
+			}
+			// The backend caches reliably only with the key in both
+			// places.
+			header.Set("session-id", key)
+			header.Set("OpenAI-Beta", "responses=experimental")
+			header.Set("Accept", "text/event-stream")
+		}
+	}
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
-	}
-	backend, account := p.account()
-	base := p.opts.Upstream
-	if backend == auth.BackendCodex {
-		base = p.opts.CodexUpstream
-		if path == "/models" {
-			path += "?client_version=" + codexClientVersion
-		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+path, rd)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	if backend == auth.BackendCodex {
-		req.Header.Set("chatgpt-account-id", account)
-		req.Header.Set("originator", codexOriginator)
-		if path == "/responses" {
-			req.Header.Set("OpenAI-Beta", "responses=experimental")
-			req.Header.Set("Accept", "text/event-stream")
-			// The backend caches reliably only with the key in both
-			// places; sendResponses has put it in the body.
-			var sent struct {
-				Key string `json:"prompt_cache_key"`
-			}
-			if json.Unmarshal(body, &sent) == nil && sent.Key != "" {
-				req.Header.Set("session-id", sent.Key)
-			}
-		}
-	}
+	req.Header = header
+	req.Header.Set("Authorization", "Bearer "+sess.AccessToken)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

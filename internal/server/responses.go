@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/klhq/oai-plan-proxy/internal/auth"
 	"github.com/klhq/oai-plan-proxy/internal/responses"
 )
 
@@ -71,13 +70,6 @@ func writeRequestError(w http.ResponseWriter, err error) {
 func (p *proxy) sendResponses(w http.ResponseWriter, r *http.Request, body []byte, dropped []string) (*http.Response, bool) {
 	if len(dropped) > 0 {
 		w.Header().Set(droppedHeader, strings.Join(dropped, ","))
-	}
-	if backend, _ := p.account(); backend == auth.BackendCodex {
-		var err error
-		if body, _, err = responses.ForCodex(body); err != nil {
-			writeError(w, http.StatusInternalServerError, "server_error", "request_encoding", err.Error())
-			return nil, false
-		}
 	}
 	var sent struct {
 		Model string `json:"model"`

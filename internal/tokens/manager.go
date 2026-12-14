@@ -69,7 +69,7 @@ func New(opts Options) *Manager {
 
 // AccessToken returns a usable access token, refreshing it first when it is
 // within RefreshMargin of expiry.
-func (m *Manager) AccessToken(ctx context.Context) (string, error) {
+func (m *Manager) AccessToken(ctx context.Context) (auth.Session, error) {
 	return m.accessToken(ctx, reasonExpired)
 }
 
@@ -81,16 +81,16 @@ const (
 )
 
 // accessToken is AccessToken with the reason a refresh would be logged under.
-func (m *Manager) accessToken(ctx context.Context, reason string) (string, error) {
+func (m *Manager) accessToken(ctx context.Context, reason string) (auth.Session, error) {
 	c, err := m.opts.Store.Load()
 	if err != nil {
-		return "", err
+		return auth.Session{}, err
 	}
 	if c.RefreshToken == "" {
-		return "", ErrSignInDead
+		return auth.Session{}, ErrSignInDead
 	}
 	if m.fresh(c) {
-		return c.AccessToken, nil
+		return session(c), nil
 	}
 	return m.refreshLocked(ctx, reason, func(c store.Credentials) bool { return !m.fresh(c) })
 }
@@ -129,34 +129,40 @@ func (m *Manager) untilRefresh() time.Duration {
 // RefreshRejected handles an upstream 401 for the access token rejected. It
 // refreshes when rejected is still the stored token and otherwise returns
 // the newer stored token.
-func (m *Manager) RefreshRejected(ctx context.Context, rejected string) (string, error) {
+func (m *Manager) RefreshRejected(ctx context.Context, rejected string) (auth.Session, error) {
 	return m.refreshLocked(ctx, reasonUpstream401, func(c store.Credentials) bool { return c.AccessToken == rejected })
 }
 
 // refreshLocked takes the process and file locks, reloads the credentials,
 // and refreshes only if needed still says so. Another caller or process may
 // have refreshed while this one waited.
-func (m *Manager) refreshLocked(ctx context.Context, reason string, needed func(store.Credentials) bool) (string, error) {
+func (m *Manager) refreshLocked(ctx context.Context, reason string, needed func(store.Credentials) bool) (auth.Session, error) {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
 	// The file lock extends the guard to other processes on this data
 	// directory.
 	unlock, err := m.opts.Store.Lock(ctx)
 	if err != nil {
-		return "", err
+		return auth.Session{}, err
 	}
 	defer unlock()
 	c, err := m.opts.Store.Load()
 	if err != nil {
-		return "", err
+		return auth.Session{}, err
 	}
 	if c.RefreshToken == "" {
-		return "", ErrSignInDead
+		return auth.Session{}, ErrSignInDead
 	}
 	if !needed(c) {
-		return c.AccessToken, nil
+		return session(c), nil
 	}
 	return m.refresh(ctx, reason, c)
+}
+
+// session takes the access token, backend and account from one stored
+// record.
+func session(c store.Credentials) auth.Session {
+	return auth.Session{AccessToken: c.AccessToken, Backend: c.Backend, AccountID: c.AccountID}
 }
 
 // permanentRefreshErrors are the refresh errors after which the refresh
@@ -177,7 +183,7 @@ func (m *Manager) fresh(c store.Credentials) bool {
 // refresh rotates the tokens in c and returns the new access token. It saves
 // the rotated refresh token before returning, so a crash cannot leave the
 // spent one on disk.
-func (m *Manager) refresh(ctx context.Context, reason string, c store.Credentials) (string, error) {
+func (m *Manager) refresh(ctx context.Context, reason string, c store.Credentials) (auth.Session, error) {
 	ep := m.opts.Endpoints
 	if c.Backend == auth.BackendCodex {
 		ep = m.opts.CodexEndpoints
@@ -191,13 +197,13 @@ func (m *Manager) refresh(ctx context.Context, reason string, c store.Credential
 		// Keep the client ID so the next login is a returning sign-in.
 		dead := store.Credentials{ClientID: c.ClientID, Email: c.Email, Backend: c.Backend}
 		if saveErr := m.opts.Store.Save(dead); saveErr != nil {
-			return "", fmt.Errorf("%w (%s); also failed to record it: %v", ErrSignInDead, tokenErr.Code, saveErr)
+			return auth.Session{}, fmt.Errorf("%w (%s); also failed to record it: %v", ErrSignInDead, tokenErr.Code, saveErr)
 		}
-		return "", fmt.Errorf("%w (%s)", ErrSignInDead, tokenErr.Code)
+		return auth.Session{}, fmt.Errorf("%w (%s)", ErrSignInDead, tokenErr.Code)
 	}
 	if err != nil {
 		m.opts.Logger.Warn("token refresh failed", "reason", reason, "error", err.Error())
-		return "", fmt.Errorf("refresh access token: %w", err)
+		return auth.Session{}, fmt.Errorf("refresh access token: %w", err)
 	}
 	c.AccessToken = r.AccessToken
 	c.RefreshToken = r.RefreshToken
@@ -213,8 +219,8 @@ func (m *Manager) refresh(ctx context.Context, reason string, c store.Credential
 		}
 	}
 	if err := m.opts.Store.Save(c); err != nil {
-		return "", fmt.Errorf("save refreshed tokens: %w", err)
+		return auth.Session{}, fmt.Errorf("save refreshed tokens: %w", err)
 	}
 	m.opts.Logger.Info("token refreshed", "reason", reason, "expires_at", c.ExpiresAt.Format(time.RFC3339))
-	return c.AccessToken, nil
+	return session(c), nil
 }

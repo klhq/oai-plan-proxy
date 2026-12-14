@@ -104,7 +104,7 @@ func (f *fixture) newManager() *tokens.Manager {
 func TestATokenWithinTheRefreshMarginIsRefreshedAndPersisted(t *testing.T) {
 	f := newFixture(t, start.Add(59*time.Second))
 
-	tok, err := f.mgr.AccessToken(context.Background())
+	tok, err := token(f.mgr.AccessToken(context.Background()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestConcurrentCallersWithAnExpiredTokenShareOneRefresh(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i], errs[i] = f.mgr.AccessToken(context.Background())
+			got[i], errs[i] = token(f.mgr.AccessToken(context.Background()))
 		}()
 	}
 	wg.Wait()
@@ -207,7 +207,7 @@ func TestARefreshThatCannotBeSavedIsNotUsed(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 
-	tok, err := f.mgr.AccessToken(context.Background())
+	tok, err := token(f.mgr.AccessToken(context.Background()))
 
 	if err == nil || tok != "" {
 		t.Fatalf("AccessToken = %q, %v; want no token and an error when the rotation cannot be saved", tok, err)
@@ -285,11 +285,11 @@ func TestATransientRefreshFailureKeepsTheSignIn(t *testing.T) {
 func TestARejectedTokenIsRefreshedOnceEvenBeforeExpiry(t *testing.T) {
 	f := newFixture(t, start.Add(time.Hour))
 
-	first, err := f.mgr.RefreshRejected(context.Background(), "access-1")
+	first, err := token(f.mgr.RefreshRejected(context.Background(), "access-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := f.mgr.RefreshRejected(context.Background(), "access-1")
+	second, err := token(f.mgr.RefreshRejected(context.Background(), "access-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestRunBacksOffAfterAFailedRefresh(t *testing.T) {
 func TestAFreshAccessTokenIsUsedWithoutRefreshing(t *testing.T) {
 	f := newFixture(t, start.Add(time.Hour))
 
-	tok, err := f.mgr.AccessToken(context.Background())
+	tok, err := token(f.mgr.AccessToken(context.Background()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,3 +396,6 @@ func TestAFreshAccessTokenIsUsedWithoutRefreshing(t *testing.T) {
 		t.Fatalf("refresh requests = %d, want 0", n)
 	}
 }
+
+// token keeps only the access token from a session.
+func token(s auth.Session, err error) (string, error) { return s.AccessToken, err }

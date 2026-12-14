@@ -509,9 +509,6 @@ func runServe(ctx context.Context, args []string, env Env) int {
 			Tokens:        mgr,
 			Upstream:      env.upstream(),
 			CodexUpstream: env.codexUpstream(),
-			// Read per request, so a login while serve runs takes effect
-			// without a restart.
-			Account: func() (auth.Backend, string) { return storedAccount(st) },
 			// No overall timeout: response streams run for minutes. The
 			// caller's context still cancels a stalled request.
 			Client:          &http.Client{Transport: env.httpClient().Transport},

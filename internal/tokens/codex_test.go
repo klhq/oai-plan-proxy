@@ -60,8 +60,8 @@ func TestACodexSignInRefreshesAtTheCodexTokenEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tok != accessJWT("account-2") {
-		t.Errorf("access token is not the refreshed one")
+	if tok.AccessToken != accessJWT("account-2") || tok.AccountID != "account-2" || tok.Backend != auth.BackendCodex {
+		t.Errorf("session is not the refreshed one: account %q, backend %q", tok.AccountID, tok.Backend)
 	}
 	if form.Get("client_id") != oauth.CodexClientID || form.Get("refresh_token") != "refresh-1" || form.Has("resource") {
 		t.Errorf("refresh form = %v", form)

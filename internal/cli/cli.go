@@ -32,6 +32,9 @@ type Env struct {
 	UserConfigDir func() (string, error)
 	// OAuth overrides the OpenAI endpoints. Tests point it at fakes.
 	OAuth oauth.Endpoints
+	// CodexOAuth overrides the Codex sign-in endpoints. Tests point it at
+	// fakes.
+	CodexOAuth oauth.Endpoints
 	// HTTPClient is used for OAuth requests. Nil means a default client.
 	HTTPClient *http.Client
 	// Upstream overrides the API base URL. Tests point it at a fake.
@@ -46,7 +49,7 @@ type Env struct {
 const usage = `usage: oai-plan-proxy <command> [flags]
 
 commands:
-  login    sign in with ChatGPT through a browser
+  login    sign in with ChatGPT through a browser: login [--codex] [--port n]
   serve    run the HTTP proxy: serve [--strict]
   status   show the stored sign-in
   logout   revoke the sign-in and delete the stored credentials
@@ -110,6 +113,13 @@ func (env Env) endpoints() oauth.Endpoints {
 	return oauth.OpenAI
 }
 
+func (env Env) codexEndpoints() oauth.Endpoints {
+	if env.CodexOAuth.AuthorizeURL != "" {
+		return env.CodexOAuth
+	}
+	return oauth.Codex
+}
+
 func (env Env) httpClient() *http.Client {
 	if env.HTTPClient != nil {
 		return env.HTTPClient
@@ -129,6 +139,7 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	port := fs.Int("port", 1455, "loopback callback port")
+	codex := fs.Bool("codex", false, "sign in with the Codex CLI's client and serve from the Codex backend")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -137,21 +148,28 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
 	}
-	hostID, err := st.HostID()
-	if err != nil {
-		fmt.Fprintln(env.Stderr, err)
-		return 1
-	}
-	// A stored client ID, even from a dead sign-in, makes this a returning
-	// sign-in instead of a new registration.
-	var clientID string
-	if prev, err := st.Load(); err == nil {
-		clientID = prev.ClientID
+	backend := auth.BackendOpenAI
+	ep := env.endpoints()
+	params := oauth.Params{AgentName: agentName, Port: *port}
+	if *codex {
+		backend = auth.BackendCodex
+		ep = env.codexEndpoints()
+	} else {
+		if params.HostID, err = st.HostID(); err != nil {
+			fmt.Fprintln(env.Stderr, err)
+			return 1
+		}
+		// A stored client ID, even from a dead sign-in, makes this a
+		// returning sign-in instead of a new registration. A Codex
+		// sign-in's client is not one this flow issued.
+		if prev, err := st.Load(); err == nil && prev.Backend == auth.BackendOpenAI {
+			params.ClientID = prev.ClientID
+		}
 	}
 
 	res, err := oauth.Login(ctx, oauth.LoginOptions{
-		Endpoints: env.endpoints(),
-		Params:    oauth.Params{ClientID: clientID, HostID: hostID, AgentName: agentName, Port: *port},
+		Endpoints: ep,
+		Params:    params,
 		Out:       env.Stdout,
 		Client:    env.httpClient(),
 		In:        env.Stdin,
@@ -175,6 +193,8 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 		IDToken:      res.IDToken,
 		ExpiresAt:    res.ExpiresAt,
 		Email:        res.Email,
+		Backend:      backend,
+		AccountID:    res.AccountID,
 	}); err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1

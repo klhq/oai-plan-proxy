@@ -155,3 +155,35 @@ func parseIDToken(raw string) (idClaims, error) {
 	}
 	return c, nil
 }
+
+// accountClaim is the access token claim that holds the ChatGPT account.
+const accountClaim = "https://api.openai.com/auth"
+
+// AccountID reads the ChatGPT account ID from a Codex access token. The
+// Codex backend needs it in the chatgpt-account-id header.
+func AccountID(accessToken string) (string, error) {
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return "", errors.New("access token is not a JWT, so it names no ChatGPT account")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", fmt.Errorf("decode access token payload: %w", err)
+	}
+	var claims map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", fmt.Errorf("parse access token claims: %w", err)
+	}
+	var auth struct {
+		AccountID string `json:"chatgpt_account_id"`
+	}
+	if raw, ok := claims[accountClaim]; ok {
+		if err := json.Unmarshal(raw, &auth); err != nil {
+			return "", fmt.Errorf("parse access token account claim: %w", err)
+		}
+	}
+	if auth.AccountID == "" {
+		return "", errors.New("access token names no ChatGPT account")
+	}
+	return auth.AccountID, nil
+}

@@ -219,6 +219,7 @@ type harness struct {
 	stdout, stderr syncBuffer
 	vars           map[string]string
 	oauth          oauth.Endpoints
+	codexOAuth     oauth.Endpoints
 	client         *http.Client
 	upstream       string
 	// stdoutTap also receives stdout, so a test can read it while a command
@@ -264,6 +265,11 @@ func (h *harness) env() cli.Env {
 	if h.oauth.AuthorizeURL == "" {
 		h.oauth = offline
 	}
+	if h.codexOAuth.AuthorizeURL == "" {
+		h.codexOAuth = oauth.Codex
+		h.codexOAuth.AuthorizeURL = offline.AuthorizeURL
+		h.codexOAuth.TokenURL = offline.TokenURL
+	}
 	if h.upstream == "" {
 		h.upstream = offline.Resource
 	}
@@ -276,6 +282,7 @@ func (h *harness) env() cli.Env {
 			panic("tests set OAI_PLAN_PROXY_DATA_DIR")
 		},
 		OAuth:      h.oauth,
+		CodexOAuth: h.codexOAuth,
 		HTTPClient: h.client,
 		Upstream:   h.upstream,
 	}

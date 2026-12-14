@@ -35,6 +35,15 @@ type Endpoints struct {
 	// DiscoveryURL is the OpenID Connect discovery document. Logout reads
 	// the revocation endpoint from it.
 	DiscoveryURL string
+	// ClientID is a fixed public client. Empty means the client is
+	// registered dynamically on the first sign-in.
+	ClientID string
+	// Scope overrides the requested scope. Empty means Scope.
+	Scope string
+	// RedirectHost is the host in the redirect URI. Empty means 127.0.0.1.
+	RedirectHost string
+	// AuthorizeParams are added to the authorization URL.
+	AuthorizeParams map[string]string
 }
 
 // OpenAI holds the production endpoints from the Sign in with ChatGPT docs.
@@ -46,6 +55,25 @@ var OpenAI = Endpoints{
 	Issuer:       "https://auth.openai.com",
 	Resource:     "https://api.openai.com/v1",
 	DiscoveryURL: "https://auth.openai.com/.well-known/openid-configuration",
+}
+
+// CodexClientID is the Codex CLI's public OAuth client.
+const CodexClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
+
+// Codex holds the endpoints and client of the Codex CLI's sign-in. OpenAI
+// does not offer this client to other tools.
+var Codex = Endpoints{
+	AuthorizeURL: "https://auth.openai.com/oauth/authorize",
+	TokenURL:     "https://auth.openai.com/oauth/token",
+	Issuer:       "https://auth.openai.com",
+	ClientID:     CodexClientID,
+	Scope:        "openid profile email offline_access",
+	RedirectHost: "localhost",
+	AuthorizeParams: map[string]string{
+		"id_token_add_organizations": "true",
+		"codex_cli_simplified_flow":  "true",
+		"originator":                 "oai-plan-proxy",
+	},
 }
 
 // Params describes one sign-in attempt.
@@ -92,6 +120,10 @@ func NewFlow(ep Endpoints, p Params) (*Flow, error) {
 	if now == nil {
 		now = time.Now
 	}
+	redirectHost := ep.RedirectHost
+	if redirectHost == "" {
+		redirectHost = "127.0.0.1"
+	}
 	f := &Flow{
 		ep:          ep,
 		clientID:    p.ClientID,
@@ -99,26 +131,42 @@ func NewFlow(ep Endpoints, p Params) (*Flow, error) {
 		verifier:    verifier,
 		state:       state,
 		nonce:       nonce,
-		redirectURI: fmt.Sprintf("http://127.0.0.1:%d%s", p.Port, CallbackPath),
+		redirectURI: fmt.Sprintf("http://%s:%d%s", redirectHost, p.Port, CallbackPath),
+	}
+	scope := ep.Scope
+	if scope == "" {
+		scope = Scope
 	}
 
 	sum := sha256.Sum256([]byte(verifier))
 	q := url.Values{
 		"response_type":         {"code"},
-		"ext_agent_host_id":     {p.HostID},
 		"redirect_uri":          {f.redirectURI},
-		"scope":                 {Scope},
-		"resource":              {ep.Resource},
+		"scope":                 {scope},
 		"state":                 {state},
-		"nonce":                 {nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
 		"code_challenge_method": {"S256"},
 	}
-	if p.ClientID == "" {
+	for k, v := range ep.AuthorizeParams {
+		q.Set(k, v)
+	}
+	switch {
+	case ep.ClientID != "":
+		// A fixed client sends no nonce and no resource, as its own
+		// tool does; Exchange skips the nonce check for it.
+		f.clientID = ep.ClientID
+		f.nonce = ""
+		q.Set("client_id", ep.ClientID)
+	case p.ClientID == "":
 		q.Set("client_id", DynamicClientID)
 		q.Set("agent_name_hint", p.AgentName)
-	} else {
+	default:
 		q.Set("client_id", p.ClientID)
+	}
+	if ep.ClientID == "" {
+		q.Set("ext_agent_host_id", p.HostID)
+		q.Set("resource", ep.Resource)
+		q.Set("nonce", nonce)
 	}
 	f.URL = ep.AuthorizeURL + "?" + q.Encode()
 	return f, nil
@@ -133,6 +181,9 @@ type Result struct {
 	ExpiresAt    time.Time
 	Subject      string
 	Email        string
+	// AccountID is the ChatGPT account from the access token. Only a
+	// fixed-client sign-in reads it.
+	AccountID string
 }
 
 // Exchange validates the callback query and trades its code for tokens.
@@ -151,14 +202,17 @@ func (f *Flow) Exchange(ctx context.Context, callback url.Values, client *http.C
 		}
 	}
 
-	tok, err := postToken(ctx, client, f.ep.TokenURL, url.Values{
+	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {clientID},
 		"code":          {callback.Get("code")},
 		"code_verifier": {f.verifier},
 		"redirect_uri":  {f.redirectURI},
-		"resource":      {f.ep.Resource},
-	})
+	}
+	if f.ep.Resource != "" {
+		form.Set("resource", f.ep.Resource)
+	}
+	tok, err := postToken(ctx, client, f.ep.TokenURL, form)
 	if err != nil {
 		return Result{}, err
 	}
@@ -169,7 +223,14 @@ func (f *Flow) Exchange(ctx context.Context, callback url.Values, client *http.C
 	if err := f.checkClaims(claims, clientID); err != nil {
 		return Result{}, err
 	}
+	var accountID string
+	if f.ep.ClientID != "" {
+		if accountID, err = AccountID(tok.AccessToken); err != nil {
+			return Result{}, err
+		}
+	}
 	return Result{
+		AccountID:    accountID,
 		ClientID:     clientID,
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,

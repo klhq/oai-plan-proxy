@@ -162,3 +162,45 @@ func TestServeWithACodexSignInUsesTheCodexBackend(t *testing.T) {
 		t.Fatalf("listening records = %v", recs)
 	}
 }
+
+func TestLoginCodexDeviceStoresACodexSignIn(t *testing.T) {
+	h := newHarness(t)
+	h.fakeCodexAuth(t)
+	tokens := h.codexOAuth.TokenURL
+	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/usercode":
+			_, _ = w.Write([]byte(`{"device_auth_id":"dev-1","user_code":"ABCD-1234","interval":"1"}`))
+		case "/token":
+			_, _ = w.Write([]byte(`{"authorization_code":"code-1","code_verifier":"verifier-1"}`))
+		}
+	}))
+	t.Cleanup(dev.Close)
+	h.codexOAuth.DeviceCodeURL = dev.URL + "/usercode"
+	h.codexOAuth.DeviceTokenURL = dev.URL + "/token"
+	h.codexOAuth.TokenURL = tokens
+
+	code := cli.Run(context.Background(), []string{"login", "--codex", "--device"}, h.env())
+
+	if code != 0 {
+		t.Fatalf("exit code = %d; stderr: %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "ABCD-1234") {
+		t.Errorf("stdout lacks the code:\n%s", h.stdout.String())
+	}
+	creds, err := h.store(t).Load()
+	if err != nil || creds.Backend != auth.BackendCodex || creds.AccountID != "account-1" {
+		t.Fatalf("stored %+v, %v", creds, err)
+	}
+}
+
+func TestLoginDeviceWithoutCodexIsAUsageError(t *testing.T) {
+	h := newHarness(t)
+
+	code := cli.Run(context.Background(), []string{"login", "--device"}, h.env())
+
+	if code != 2 || !strings.Contains(h.stderr.String(), "--codex") {
+		t.Fatalf("exit code = %d, stderr = %q; want 2 naming --codex", code, h.stderr.String())
+	}
+}

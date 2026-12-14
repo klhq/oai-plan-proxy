@@ -52,7 +52,7 @@ type Env struct {
 const usage = `usage: oai-plan-proxy <command> [flags]
 
 commands:
-  login    sign in with ChatGPT through a browser: login [--codex] [--port n]
+  login    sign in with ChatGPT through a browser: login [--codex [--device]] [--port n]
   serve    run the HTTP proxy: serve [--strict]
   status   show the stored sign-in
   logout   revoke the sign-in and delete the stored credentials
@@ -163,7 +163,12 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 	fs.SetOutput(env.Stderr)
 	port := fs.Int("port", 1455, "loopback callback port")
 	codex := fs.Bool("codex", false, "sign in with the Codex CLI's client and serve from the Codex backend")
+	device := fs.Bool("device", false, "with --codex: sign in by entering a code on any device, without a callback")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *device && !*codex {
+		fmt.Fprintln(env.Stderr, "--device needs --codex: the official sign-in has no device flow")
 		return 2
 	}
 	st, err := openStore(env)
@@ -190,14 +195,19 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 		}
 	}
 
-	res, err := oauth.Login(ctx, oauth.LoginOptions{
-		Endpoints: ep,
-		Params:    params,
-		Out:       env.Stdout,
-		Client:    env.httpClient(),
-		In:        env.Stdin,
-		Err:       env.Stderr,
-	})
+	var res oauth.Result
+	if *device {
+		res, err = oauth.DeviceLogin(ctx, oauth.DeviceOptions{Endpoints: ep, Client: env.httpClient(), Out: env.Stdout})
+	} else {
+		res, err = oauth.Login(ctx, oauth.LoginOptions{
+			Endpoints: ep,
+			Params:    params,
+			Out:       env.Stdout,
+			Client:    env.httpClient(),
+			In:        env.Stdin,
+			Err:       env.Stderr,
+		})
+	}
 	if err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1

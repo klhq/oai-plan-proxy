@@ -44,6 +44,13 @@ type Endpoints struct {
 	RedirectHost string
 	// AuthorizeParams are added to the authorization URL.
 	AuthorizeParams map[string]string
+	// DeviceCodeURL, DeviceTokenURL, DeviceVerifyURL and
+	// DeviceRedirectURI locate the device sign-in. Empty means the client
+	// has none.
+	DeviceCodeURL     string
+	DeviceTokenURL    string
+	DeviceVerifyURL   string
+	DeviceRedirectURI string
 }
 
 // OpenAI holds the production endpoints from the Sign in with ChatGPT docs.
@@ -74,6 +81,10 @@ var Codex = Endpoints{
 		"codex_cli_simplified_flow":  "true",
 		"originator":                 "oai-plan-proxy",
 	},
+	DeviceCodeURL:     "https://auth.openai.com/api/accounts/deviceauth/usercode",
+	DeviceTokenURL:    "https://auth.openai.com/api/accounts/deviceauth/token",
+	DeviceVerifyURL:   "https://auth.openai.com/codex/device",
+	DeviceRedirectURI: "https://auth.openai.com/deviceauth/callback",
 }
 
 // Params describes one sign-in attempt.
@@ -202,17 +213,24 @@ func (f *Flow) Exchange(ctx context.Context, callback url.Values, client *http.C
 		}
 	}
 
+	return exchangeCode(ctx, client, f.ep, clientID, callback.Get("code"), f.verifier, f.redirectURI, f.nonce, f.now())
+}
+
+// exchangeCode trades an authorization code for tokens and checks the
+// id_token. A fixed-client sign-in also reads the ChatGPT account from the
+// access token.
+func exchangeCode(ctx context.Context, client *http.Client, ep Endpoints, clientID, code, verifier, redirectURI, nonce string, now time.Time) (Result, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {clientID},
-		"code":          {callback.Get("code")},
-		"code_verifier": {f.verifier},
-		"redirect_uri":  {f.redirectURI},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {redirectURI},
 	}
-	if f.ep.Resource != "" {
-		form.Set("resource", f.ep.Resource)
+	if ep.Resource != "" {
+		form.Set("resource", ep.Resource)
 	}
-	tok, err := postToken(ctx, client, f.ep.TokenURL, form)
+	tok, err := postToken(ctx, client, ep.TokenURL, form)
 	if err != nil {
 		return Result{}, err
 	}
@@ -220,11 +238,11 @@ func (f *Flow) Exchange(ctx context.Context, callback url.Values, client *http.C
 	if err != nil {
 		return Result{}, err
 	}
-	if err := f.checkClaims(claims, clientID); err != nil {
+	if err := checkClaims(claims, ep.Issuer, clientID, nonce, now); err != nil {
 		return Result{}, err
 	}
 	var accountID string
-	if f.ep.ClientID != "" {
+	if ep.ClientID != "" {
 		if accountID, err = AccountID(tok.AccessToken); err != nil {
 			return Result{}, err
 		}
@@ -235,25 +253,26 @@ func (f *Flow) Exchange(ctx context.Context, callback url.Values, client *http.C
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,
 		IDToken:      tok.IDToken,
-		ExpiresAt:    f.now().Add(time.Duration(tok.ExpiresIn) * time.Second),
+		ExpiresAt:    now.Add(time.Duration(tok.ExpiresIn) * time.Second),
 		Subject:      claims.Subject,
 		Email:        claims.Email,
 	}, nil
 }
 
 // checkClaims applies the id_token checks the sign-in docs require: issuer,
-// audience against the issued client ID, expiry and nonce.
-func (f *Flow) checkClaims(c idClaims, clientID string) error {
-	if subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(f.nonce)) != 1 {
+// audience against the issued client ID, expiry and nonce. A sign-in that
+// sent no nonce expects none back.
+func checkClaims(c idClaims, issuer, clientID, nonce string, now time.Time) error {
+	if subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(nonce)) != 1 {
 		return errors.New("id_token nonce does not match this sign-in attempt")
 	}
-	if c.Issuer != f.ep.Issuer {
-		return fmt.Errorf("id_token issuer %q is not %q", c.Issuer, f.ep.Issuer)
+	if c.Issuer != issuer {
+		return fmt.Errorf("id_token issuer %q is not %q", c.Issuer, issuer)
 	}
 	if !slices.Contains(c.Audience, clientID) {
 		return fmt.Errorf("id_token audience %v does not include the issued client ID", []string(c.Audience))
 	}
-	if !f.now().Before(time.Unix(c.Expiry, 0)) {
+	if !now.Before(time.Unix(c.Expiry, 0)) {
 		return errors.New("id_token has expired")
 	}
 	return nil

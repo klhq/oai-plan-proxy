@@ -150,8 +150,21 @@ better, for example when you need its prompt caching.
 > tools. This mode can stop working at any time, and requests made
 > through it count against the same ChatGPT plan.
 
-The sign-in works like `login`: `--port`, the pasted address and the SSH
-tunnel all apply. The authorization URL redirects to
+Without a browser at hand, sign in with a code instead:
+
+```bash
+oai-plan-proxy login --codex --device
+```
+
+It prints `https://auth.openai.com/codex/device` and a code. Open the URL
+on any device, such as a phone, sign in, and enter the code. `login` polls
+until you approve and stores the sign-in; the code expires after 15
+minutes. No callback or port is involved, so this also works on a
+headless server or in a container (`docker run --rm -it ... login --codex
+--device`).
+
+The browser sign-in works like `login`: `--port`, the pasted address and
+the SSH tunnel all apply. The authorization URL redirects to
 `http://localhost:<port>/auth/callback`; if your browser resolves
 `localhost` to `::1` and the page fails to load, paste its address into
 the waiting `login`.

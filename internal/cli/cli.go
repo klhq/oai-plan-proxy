@@ -380,6 +380,7 @@ func runStatus(env Env) int {
 		return 1
 	}
 	fmt.Fprintf(env.Stdout, "login:     %s\n", st.State())
+	fmt.Fprintf(env.Stdout, "backend:   %s\n", c.Backend)
 	fmt.Fprintf(env.Stdout, "account:   %s\n", c.Email)
 	fmt.Fprintf(env.Stdout, "client id: %s\n", c.ClientID)
 	fmt.Fprintf(env.Stdout, "expires:   %s\n", c.ExpiresAt.UTC().Format(time.RFC3339))

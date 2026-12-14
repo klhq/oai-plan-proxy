@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klhq/oai-plan-proxy/internal/auth"
 	"github.com/klhq/oai-plan-proxy/internal/cli"
 	"github.com/klhq/oai-plan-proxy/internal/oauth"
 	"github.com/klhq/oai-plan-proxy/internal/store"
@@ -319,6 +320,7 @@ func signedIn() store.Credentials {
 		IDToken:      "secret-id-token",
 		ExpiresAt:    time.Date(2026, 11, 21, 13, 0, 0, 0, time.UTC),
 		Email:        "user@example.com",
+		Backend:      auth.BackendOpenAI,
 	}
 }
 
@@ -339,6 +341,27 @@ func TestStatusPrintsTheSignInWithoutTokens(t *testing.T) {
 	}
 	if strings.Contains(out+h.stderr.String(), "secret-") {
 		t.Errorf("status printed a token:\n%s", out)
+	}
+}
+
+func TestStatusPrintsTheBackendButNotTheAccountID(t *testing.T) {
+	h := newHarness(t)
+	c := signedIn()
+	c.Backend = auth.BackendCodex
+	c.AccountID = "secret-account-id"
+	h.saveCredentials(t, c)
+
+	code := cli.Run(context.Background(), []string{"status"}, h.env())
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr: %s", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	if !strings.Contains(out, "backend:   codex\n") {
+		t.Errorf("stdout lacks the backend line:\n%s", out)
+	}
+	if strings.Contains(out, "secret-account-id") {
+		t.Errorf("status printed the account ID:\n%s", out)
 	}
 }
 

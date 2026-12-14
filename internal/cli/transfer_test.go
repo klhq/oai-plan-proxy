@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/klhq/oai-plan-proxy/internal/auth"
 	"github.com/klhq/oai-plan-proxy/internal/cli"
 	"github.com/klhq/oai-plan-proxy/internal/store"
 )
@@ -221,5 +222,26 @@ func TestAnExportThatCannotWriteToStandardOutputKeepsTheSignIn(t *testing.T) {
 	}
 	if got, err := h.store(t).Load(); err != nil || got != signedIn() {
 		t.Fatalf("Load after a failed export - = %+v, %v; want the sign-in kept", got, err)
+	}
+}
+
+func TestACodexSignInKeepsItsBackendAndAccountThroughExportAndImport(t *testing.T) {
+	laptop, server := newHarness(t), newHarness(t)
+	want := signedIn()
+	want.ClientID = "app_codex"
+	want.Backend = auth.BackendCodex
+	want.AccountID = "account-1"
+	laptop.saveCredentials(t, want)
+
+	if code := cli.Run(context.Background(), []string{"export", "-"}, laptop.env()); code != 0 {
+		t.Fatalf("export - exit code = %d; stderr: %s", code, laptop.stderr.String())
+	}
+	server.stdin = strings.NewReader(laptop.stdout.String())
+	if code := cli.Run(context.Background(), []string{"import", "-"}, server.env()); code != 0 {
+		t.Fatalf("import - exit code = %d; stderr: %s", code, server.stderr.String())
+	}
+
+	if got, err := server.store(t).Load(); err != nil || got != want {
+		t.Fatalf("server Load = %+v, %v; want %+v", got, err, want)
 	}
 }

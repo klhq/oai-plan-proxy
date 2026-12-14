@@ -31,6 +31,7 @@ func sampleCredentials() store.Credentials {
 		IDToken:      "id-1",
 		ExpiresAt:    time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),
 		Email:        "user@example.com",
+		Backend:      auth.BackendOpenAI,
 	}
 }
 
@@ -286,5 +287,22 @@ func TestDeleteRemovesCredentialsButKeepsTheHostID(t *testing.T) {
 	}
 	if got, _ := s.HostID(); got != hostID {
 		t.Fatalf("host id = %q after Delete, want the original %q", got, hostID)
+	}
+}
+
+func TestCredentialsWithoutABackendLoadAsTheOpenAIBackend(t *testing.T) {
+	s, dir := openStore(t)
+	old := `{"client_id":"oaiapp_test","refresh_token":"refresh-1"}`
+	if err := os.WriteFile(filepath.Join(dir, "credentials.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Load()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Backend != auth.BackendOpenAI {
+		t.Fatalf("Backend = %q, want %q", got.Backend, auth.BackendOpenAI)
 	}
 }

@@ -168,7 +168,83 @@ func TestDeviceLoginGivesUpWhenTheCodeExpires(t *testing.T) {
 		Endpoints: d.endpoints(), Client: d.Client(), Out: &bytes.Buffer{}, After: after, Now: clock,
 	})
 
-	if err == nil || !strings.Contains(err.Error(), "expired") || d.polls.Load() != 15 {
-		t.Fatalf("err = %v after %d polls, want expiry after 15 one-minute polls", err, d.polls.Load())
+	if err == nil || !strings.Contains(err.Error(), "expired") || d.polls.Load() != 14 {
+		t.Fatalf("err = %v after %d polls, want expiry after 14 one-minute polls, none at the expiry itself", err, d.polls.Load())
+	}
+}
+
+func errorAnswer(status int, code string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":{"code":"` + code + `"}}`))
+	}
+}
+
+func TestDeviceLoginKeepsPollingWhileAuthorizationIsPending(t *testing.T) {
+	d := newDeviceServer(t, 1, []func(http.ResponseWriter){errorAnswer(http.StatusBadRequest, "deviceauth_authorization_pending")})
+
+	_, err := oauth.DeviceLogin(context.Background(), oauth.DeviceOptions{
+		Endpoints: d.endpoints(), Client: d.Client(), Out: &bytes.Buffer{},
+		After: (&noWait{}).after, Now: func() time.Time { return fixedNow },
+	})
+
+	if err != nil || d.polls.Load() != 2 {
+		t.Fatalf("err = %v after %d polls, want approval on the second poll", err, d.polls.Load())
+	}
+}
+
+func TestDeviceLoginReadsSlowDownEvenOnA403(t *testing.T) {
+	d := newDeviceServer(t, 2, []func(http.ResponseWriter){errorAnswer(http.StatusForbidden, "slow_down")})
+	wait := &noWait{}
+
+	_, err := oauth.DeviceLogin(context.Background(), oauth.DeviceOptions{
+		Endpoints: d.endpoints(), Client: d.Client(), Out: &bytes.Buffer{},
+		After: wait.after, Now: func() time.Time { return fixedNow },
+	})
+
+	if err != nil || len(wait.waits) != 2 || wait.waits[1] != 7*time.Second {
+		t.Fatalf("err = %v, waits = %v; want the second wait 5s longer", err, wait.waits)
+	}
+}
+
+func TestDeviceLoginNeverWaitsPastTheCodesExpiry(t *testing.T) {
+	d := newDeviceServer(t, 600, []func(http.ResponseWriter){status(http.StatusForbidden), status(http.StatusForbidden)})
+	now := fixedNow
+	wait := &noWait{}
+	after := func(w time.Duration) <-chan time.Time {
+		now = now.Add(w)
+		return wait.after(w)
+	}
+
+	_, err := oauth.DeviceLogin(context.Background(), oauth.DeviceOptions{
+		Endpoints: d.endpoints(), Client: d.Client(), Out: &bytes.Buffer{},
+		After: after, Now: func() time.Time { return now },
+	})
+
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("err = %v, want expiry", err)
+	}
+	var total time.Duration
+	for _, w := range wait.waits {
+		total += w
+	}
+	if total > 15*time.Minute || d.polls.Load() != 1 {
+		t.Fatalf("waited %v over %d polls, want at most 15m and no poll after expiry", total, d.polls.Load())
+	}
+}
+
+func TestCancellingADeviceLoginStopsItWithoutAnotherPoll(t *testing.T) {
+	d := newDeviceServer(t, 1, []func(http.ResponseWriter){status(http.StatusForbidden)})
+	ctx, cancel := context.WithCancel(context.Background())
+	never := func(time.Duration) <-chan time.Time { cancel(); return make(chan time.Time) }
+
+	_, err := oauth.DeviceLogin(ctx, oauth.DeviceOptions{
+		Endpoints: d.endpoints(), Client: d.Client(), Out: &bytes.Buffer{},
+		After: never, Now: func() time.Time { return fixedNow },
+	})
+
+	if err == nil || !strings.Contains(err.Error(), "cancelled") || d.polls.Load() != 0 {
+		t.Fatalf("err = %v after %d polls, want cancelled before any poll", err, d.polls.Load())
 	}
 }

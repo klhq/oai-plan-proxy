@@ -66,20 +66,34 @@ func DeviceLogin(ctx context.Context, opts DeviceOptions) (Result, error) {
 	fmt.Fprintf(opts.Out, "Waiting for approval; the code expires in %d minutes.\n", int(deviceTimeout.Minutes()))
 
 	deadline := opts.Now().Add(deviceTimeout)
+	// The clock above may be a test's; this real timeout also bounds a
+	// poll or exchange that stalls.
+	pollCtx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
 	poll := map[string]string{"device_auth_id": dc.DeviceAuthID, "user_code": dc.UserCode}
-	for opts.Now().Before(deadline) {
+	for {
+		remaining := deadline.Sub(opts.Now())
+		if remaining <= 0 {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return Result{}, fmt.Errorf("sign-in cancelled: %w", ctx.Err())
-		case <-opts.After(interval):
+		case <-opts.After(min(interval, remaining)):
 		}
-		code, verifier, outcome, err := pollDevice(ctx, opts.Client, ep.DeviceTokenURL, poll)
+		if !opts.Now().Before(deadline) {
+			break
+		}
+		code, verifier, outcome, err := pollDevice(pollCtx, opts.Client, ep.DeviceTokenURL, poll)
 		switch outcome {
 		case pollApproved:
-			return exchangeCode(ctx, opts.Client, ep, ep.ClientID, code, verifier, ep.DeviceRedirectURI, "", opts.Now())
+			return exchangeCode(pollCtx, opts.Client, ep, ep.ClientID, code, verifier, ep.DeviceRedirectURI, "", opts.Now())
 		case pollSlowDown:
 			interval += slowDownStep
 		case pollFailed:
+			if ctx.Err() != nil {
+				return Result{}, fmt.Errorf("sign-in cancelled: %w", ctx.Err())
+			}
 			return Result{}, err
 		}
 	}
@@ -124,14 +138,16 @@ func pollDevice(ctx context.Context, client *http.Client, url string, body map[s
 		}
 		return ok.Code, ok.Verifier, pollApproved, nil
 	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-		return "", "", pollPending, nil
-	}
+	// An error code wins over the status, so a slow_down sent with a 403
+	// is not taken for a bare pending answer.
 	switch errorCode(b) {
 	case "deviceauth_authorization_pending":
 		return "", "", pollPending, nil
 	case "slow_down":
 		return "", "", pollSlowDown, nil
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
+		return "", "", pollPending, nil
 	}
 	return "", "", pollFailed, fmt.Errorf("device sign-in failed: the server answered %d", resp.StatusCode)
 }

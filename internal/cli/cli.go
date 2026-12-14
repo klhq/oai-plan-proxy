@@ -32,10 +32,16 @@ type Env struct {
 	UserConfigDir func() (string, error)
 	// OAuth overrides the OpenAI endpoints. Tests point it at fakes.
 	OAuth oauth.Endpoints
+	// CodexOAuth overrides the Codex sign-in endpoints. Tests point it at
+	// fakes.
+	CodexOAuth oauth.Endpoints
 	// HTTPClient is used for OAuth requests. Nil means a default client.
 	HTTPClient *http.Client
 	// Upstream overrides the API base URL. Tests point it at a fake.
 	Upstream string
+	// CodexUpstream overrides the Codex backend base URL. Tests point it at
+	// a fake.
+	CodexUpstream string
 	// Version and Commit are stamped into release builds with -ldflags.
 	Version string
 	Commit  string
@@ -46,7 +52,7 @@ type Env struct {
 const usage = `usage: oai-plan-proxy <command> [flags]
 
 commands:
-  login    sign in with ChatGPT through a browser
+  login    sign in with ChatGPT through a browser: login [--codex [--device]] [--port n]
   serve    run the HTTP proxy: serve [--strict]
   status   show the stored sign-in
   logout   revoke the sign-in and delete the stored credentials
@@ -110,6 +116,33 @@ func (env Env) endpoints() oauth.Endpoints {
 	return oauth.OpenAI
 }
 
+// codexUpstream is the Codex backend's base URL.
+const codexUpstream = "https://chatgpt.com/backend-api/codex"
+
+func (env Env) codexUpstream() string {
+	if env.CodexUpstream != "" {
+		return env.CodexUpstream
+	}
+	return codexUpstream
+}
+
+// storedAccount reads the stored sign-in's backend and ChatGPT account. With
+// no stored sign-in it reports the openai backend.
+func storedAccount(st *store.Store) (auth.Backend, string) {
+	c, err := st.Load()
+	if err != nil {
+		return auth.BackendOpenAI, ""
+	}
+	return c.Backend, c.AccountID
+}
+
+func (env Env) codexEndpoints() oauth.Endpoints {
+	if env.CodexOAuth.AuthorizeURL != "" {
+		return env.CodexOAuth
+	}
+	return oauth.Codex
+}
+
 func (env Env) httpClient() *http.Client {
 	if env.HTTPClient != nil {
 		return env.HTTPClient
@@ -129,7 +162,13 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	port := fs.Int("port", 1455, "loopback callback port")
+	codex := fs.Bool("codex", false, "sign in with the Codex CLI's client and serve from the Codex backend")
+	device := fs.Bool("device", false, "with --codex: sign in by entering a code on any device, without a callback")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *device && !*codex {
+		fmt.Fprintln(env.Stderr, "--device needs --codex: the official sign-in has no device flow")
 		return 2
 	}
 	st, err := openStore(env)
@@ -137,26 +176,38 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
 	}
-	hostID, err := st.HostID()
-	if err != nil {
-		fmt.Fprintln(env.Stderr, err)
-		return 1
-	}
-	// A stored client ID, even from a dead sign-in, makes this a returning
-	// sign-in instead of a new registration.
-	var clientID string
-	if prev, err := st.Load(); err == nil {
-		clientID = prev.ClientID
+	backend := auth.BackendOpenAI
+	ep := env.endpoints()
+	params := oauth.Params{AgentName: agentName, Port: *port}
+	if *codex {
+		backend = auth.BackendCodex
+		ep = env.codexEndpoints()
+	} else {
+		if params.HostID, err = st.HostID(); err != nil {
+			fmt.Fprintln(env.Stderr, err)
+			return 1
+		}
+		// A stored client ID, even from a dead sign-in, makes this a
+		// returning sign-in instead of a new registration. A Codex
+		// sign-in's client is not one this flow issued.
+		if prev, err := st.Load(); err == nil && prev.Backend == auth.BackendOpenAI {
+			params.ClientID = prev.ClientID
+		}
 	}
 
-	res, err := oauth.Login(ctx, oauth.LoginOptions{
-		Endpoints: env.endpoints(),
-		Params:    oauth.Params{ClientID: clientID, HostID: hostID, AgentName: agentName, Port: *port},
-		Out:       env.Stdout,
-		Client:    env.httpClient(),
-		In:        env.Stdin,
-		Err:       env.Stderr,
-	})
+	var res oauth.Result
+	if *device {
+		res, err = oauth.DeviceLogin(ctx, oauth.DeviceOptions{Endpoints: ep, Client: env.httpClient(), Out: env.Stdout})
+	} else {
+		res, err = oauth.Login(ctx, oauth.LoginOptions{
+			Endpoints: ep,
+			Params:    params,
+			Out:       env.Stdout,
+			Client:    env.httpClient(),
+			In:        env.Stdin,
+			Err:       env.Stderr,
+		})
+	}
 	if err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
@@ -175,6 +226,8 @@ func runLogin(ctx context.Context, args []string, env Env) int {
 		IDToken:      res.IDToken,
 		ExpiresAt:    res.ExpiresAt,
 		Email:        res.Email,
+		Backend:      backend,
+		AccountID:    res.AccountID,
 	}); err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
@@ -203,6 +256,15 @@ func runLogout(ctx context.Context, env Env) int {
 	if err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
+	}
+	if c.Backend == auth.BackendCodex {
+		// The Codex client offers other tools no documented revocation.
+		if err := st.Delete(); err != nil {
+			fmt.Fprintln(env.Stderr, err)
+			return 1
+		}
+		fmt.Fprintln(env.Stdout, "Signed out. The Codex sign-in was deleted here but not revoked; it ends when its refresh token expires or another sign-in replaces it.")
+		return 0
 	}
 	// A dead sign-in has no refresh token left to revoke.
 	if c.RefreshToken != "" {
@@ -380,6 +442,7 @@ func runStatus(env Env) int {
 		return 1
 	}
 	fmt.Fprintf(env.Stdout, "login:     %s\n", st.State())
+	fmt.Fprintf(env.Stdout, "backend:   %s\n", c.Backend)
 	fmt.Fprintf(env.Stdout, "account:   %s\n", c.Email)
 	fmt.Fprintf(env.Stdout, "client id: %s\n", c.ClientID)
 	fmt.Fprintf(env.Stdout, "expires:   %s\n", c.ExpiresAt.UTC().Format(time.RFC3339))
@@ -415,7 +478,13 @@ func runServe(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
 	}
-	mgr := tokens.New(tokens.Options{Store: st, Client: env.httpClient(), Endpoints: env.endpoints(), Logger: logger})
+	mgr := tokens.New(tokens.Options{
+		Store:          st,
+		Client:         env.httpClient(),
+		Endpoints:      env.endpoints(),
+		CodexEndpoints: env.codexEndpoints(),
+		Logger:         logger,
+	})
 	refreshCtx, stopRefresh := context.WithCancel(ctx)
 	refreshDone := make(chan struct{})
 	go func() {
@@ -436,9 +505,10 @@ func runServe(ctx context.Context, args []string, env Env) int {
 	}
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Login:    st,
-			Tokens:   mgr,
-			Upstream: env.upstream(),
+			Login:         st,
+			Tokens:        mgr,
+			Upstream:      env.upstream(),
+			CodexUpstream: env.codexUpstream(),
 			// No overall timeout: response streams run for minutes. The
 			// caller's context still cancels a stalled request.
 			Client:          &http.Client{Transport: env.httpClient().Transport},
@@ -457,9 +527,15 @@ func runServe(ctx context.Context, args []string, env Env) int {
 	}
 	login := st.State()
 	version, commit := env.build()
+	backend, _ := storedAccount(st)
+	upstream := env.upstream()
+	if backend == auth.BackendCodex {
+		upstream = env.codexUpstream()
+	}
 	logger.Info("listening",
 		"addr", ln.Addr().String(),
-		"upstream", env.upstream(),
+		"backend", string(backend),
+		"upstream", upstream,
 		"strict", *strict,
 		"api_key_set", cfg.APIKey != "",
 		"allow_no_key", cfg.AllowNoKey,

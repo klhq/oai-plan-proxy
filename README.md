@@ -134,6 +134,68 @@ import. A failed export keeps the sign-in where it was. `import` refuses to
 replace stored credentials unless you pass `--force`. Each host keeps its
 own `host_id`.
 
+### Sign in with the Codex client
+
+```bash
+oai-plan-proxy login --codex
+```
+
+`login --codex` signs in the way the Codex CLI does, with the Codex CLI's
+public OAuth client, and `serve` then sends requests to the ChatGPT Codex
+backend (`https://chatgpt.com/backend-api/codex`) instead of
+`https://api.openai.com/v1`. Use it when the Codex backend serves you
+better, for example when you need its prompt caching.
+
+> **Unofficial.** OpenAI does not offer the Codex CLI's client to other
+> tools. This mode can stop working at any time, and requests made
+> through it count against the same ChatGPT plan.
+
+Without a browser at hand, sign in with a code instead:
+
+```bash
+oai-plan-proxy login --codex --device
+```
+
+It prints `https://auth.openai.com/codex/device` and a code. Open the URL
+on any device, such as a phone, sign in, and enter the code. `login` polls
+until you approve and stores the sign-in; the code expires after 15
+minutes. No callback or port is involved, so this also works on a
+headless server or in a container (`docker run --rm -it ... login --codex
+--device`).
+
+The browser sign-in works like `login`: `--port`, the pasted address and
+the SSH tunnel all apply. The authorization URL redirects to
+`http://localhost:<port>/auth/callback`; if your browser resolves
+`localhost` to `::1` and the page fails to load, paste its address into
+the waiting `login`.
+
+Give the proxy its own Codex sign-in. Do not copy one from the Codex CLI
+or another tool: the refresh token rotates on every use, so two programs
+holding it sign each other out.
+
+The stored credentials record which backend they are for, and `status`
+prints it. A plain `login` switches back to the official sign-in, and
+`login --codex` replaces it again. `serve` reads the backend for every
+request, so a new sign-in takes effect without a restart. `export` and
+`import` carry the backend with the sign-in.
+
+On the Codex backend:
+
+- `/v1/models` lists the Codex model catalog.
+- Every `/v1/responses` and `/v1/chat/completions` request carries a
+  cache key, both as `prompt_cache_key` and in the `session-id` header.
+  The caller's `prompt_cache_key` is used when it sends one. Otherwise the
+  proxy derives one: `opp-` followed by the first 32 hex characters of a
+  SHA-256 over the model and the developer (or system) messages that open
+  the input. Every turn of a conversation, and every request with the same
+  system prompt, then shares a key.
+- A top-level `instructions` string is sent as the first developer
+  message, because the backend places `instructions` after the input,
+  which would change the cached prefix on every turn.
+- Everything else, including the dropped parameters, `--strict`,
+  retries, the usage-limit pause and the idle timeout, works as on the
+  default backend.
+
 ## Container
 
 The image is distroless and runs as a non-root user. It keeps its data in
@@ -267,7 +329,7 @@ otherwise. It needs no API key. Point your container healthcheck at it.
 
 | `msg` | Level | Attributes |
 |---|---|---|
-| `listening` | info | `addr`, `upstream`, `strict`, `api_key_set`, `allow_no_key`, `max_concurrent`, `usage_limit_pause`, `upstream_idle_timeout`, `upstream_retries`, `login`, `version`, `commit` |
+| `listening` | info | `addr`, `backend`, `upstream`, `strict`, `api_key_set`, `allow_no_key`, `max_concurrent`, `usage_limit_pause`, `upstream_idle_timeout`, `upstream_retries`, `login`, `version`, `commit` |
 | `no API key` | warn | `addr`, `hint`; at startup with `OAI_PLAN_PROXY_ALLOW_NO_KEY=1` on an open address |
 | `sign-in needed` | warn | `login`, `hint`; at startup when the sign-in is missing or dead |
 | `request` | info, or warn for a status of 500 or more, a usage limit, a concurrency limit, or a stream error | see below |
@@ -422,6 +484,8 @@ oai-plan-proxy logout
 
 `logout` revokes the refresh token at OpenAI and deletes `credentials.json`.
 If the revocation fails, the credentials stay so you can run `logout` again.
+A Codex sign-in is deleted without being revoked, because the Codex client
+offers other tools no revocation.
 The `host_id` file stays in every case.
 
 ## Contributing

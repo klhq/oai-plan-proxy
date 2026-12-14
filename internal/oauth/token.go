@@ -58,12 +58,15 @@ type Refreshed struct {
 // token, because the old refresh token is now spent.
 func Refresh(ctx context.Context, client *http.Client, ep Endpoints, clientID, refreshToken string, now time.Time) (Refreshed, error) {
 	// No scope parameter: the docs say omitting it keeps the original grant.
-	tok, err := postToken(ctx, client, ep.TokenURL, url.Values{
+	form := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {clientID},
 		"refresh_token": {refreshToken},
-		"resource":      {ep.Resource},
-	})
+	}
+	if ep.Resource != "" {
+		form.Set("resource", ep.Resource)
+	}
+	tok, err := postToken(ctx, client, ep.TokenURL, form)
 	if err != nil {
 		return Refreshed{}, err
 	}
@@ -154,4 +157,36 @@ func parseIDToken(raw string) (idClaims, error) {
 		return idClaims{}, fmt.Errorf("parse id_token claims: %w", err)
 	}
 	return c, nil
+}
+
+// accountClaim is the access token claim that holds the ChatGPT account.
+const accountClaim = "https://api.openai.com/auth"
+
+// AccountID reads the ChatGPT account ID from a Codex access token. The
+// Codex backend needs it in the chatgpt-account-id header.
+func AccountID(accessToken string) (string, error) {
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return "", errors.New("access token is not a JWT, so it names no ChatGPT account")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", fmt.Errorf("decode access token payload: %w", err)
+	}
+	var claims map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", fmt.Errorf("parse access token claims: %w", err)
+	}
+	var auth struct {
+		AccountID string `json:"chatgpt_account_id"`
+	}
+	if raw, ok := claims[accountClaim]; ok {
+		if err := json.Unmarshal(raw, &auth); err != nil {
+			return "", fmt.Errorf("parse access token account claim: %w", err)
+		}
+	}
+	if auth.AccountID == "" {
+		return "", errors.New("access token names no ChatGPT account")
+	}
+	return auth.AccountID, nil
 }

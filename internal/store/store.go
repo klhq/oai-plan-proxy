@@ -35,6 +35,12 @@ type Credentials struct {
 	IDToken      string    `json:"id_token,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at,omitzero"`
 	Email        string    `json:"email,omitempty"`
+	// Backend is the upstream the sign-in is for. Load reads a missing
+	// value, from a file an earlier version wrote, as auth.BackendOpenAI.
+	Backend auth.Backend `json:"backend,omitempty"`
+	// AccountID is the ChatGPT account the codex backend bills, from the
+	// access token. The openai backend leaves it empty.
+	AccountID string `json:"account_id,omitempty"`
 }
 
 // Load reads the stored credentials.
@@ -49,6 +55,9 @@ func (s *Store) Load() (Credentials, error) {
 	var c Credentials
 	if err := json.Unmarshal(b, &c); err != nil {
 		return Credentials{}, fmt.Errorf("parse credentials: %w", err)
+	}
+	if c.Backend == "" {
+		c.Backend = auth.BackendOpenAI
 	}
 	return c, nil
 }

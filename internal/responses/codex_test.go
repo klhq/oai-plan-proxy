@@ -1,7 +1,10 @@
 package responses_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/klhq/oai-plan-proxy/internal/responses"
@@ -79,5 +82,19 @@ func TestForCodexMovesInstructionsIntoALeadingDeveloperItem(t *testing.T) {
 	}
 	if key != itemKey {
 		t.Errorf("key %q differs from the key %q of the same prompt sent as an item", key, itemKey)
+	}
+}
+
+func TestForCodexDerivesTheDocumentedSHA256Key(t *testing.T) {
+	model := `"m"`
+	dev := `{"role":"developer","content":"be brief"}`
+	body := []byte(`{"model":` + model + `,"input":[` + dev + `,{"role":"user","content":"hi"}]}`)
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%d:%s", len(model), model, len(dev), dev)))
+	want := "opp-" + hex.EncodeToString(sum[:])[:32]
+
+	_, key, err := responses.ForCodex(body)
+
+	if err != nil || key != want {
+		t.Fatalf("key = %q, %v; want %q", key, err, want)
 	}
 }

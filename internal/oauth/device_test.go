@@ -248,3 +248,21 @@ func TestCancellingADeviceLoginStopsItWithoutAnotherPoll(t *testing.T) {
 		t.Fatalf("err = %v after %d polls, want cancelled before any poll", err, d.polls.Load())
 	}
 }
+
+func TestDeviceLoginStopsOnACutOffPollAnswer(t *testing.T) {
+	cutOff := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":`))
+	}
+	d := newDeviceServer(t, 1, []func(http.ResponseWriter){cutOff})
+
+	_, err := oauth.DeviceLogin(context.Background(), oauth.DeviceOptions{
+		Endpoints: d.endpoints(), Client: d.Client(), Out: &bytes.Buffer{},
+		After: (&noWait{}).after, Now: func() time.Time { return fixedNow },
+	})
+
+	if err == nil || d.polls.Load() != 1 {
+		t.Fatalf("err = %v after %d polls, want a failure on the cut-off answer", err, d.polls.Load())
+	}
+}

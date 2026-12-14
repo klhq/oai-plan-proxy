@@ -127,7 +127,10 @@ func pollDevice(ctx context.Context, client *http.Client, url string, body map[s
 		return "", "", pollFailed, fmt.Errorf("poll for approval: %w", err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
+	if err != nil {
+		return "", "", pollFailed, fmt.Errorf("read the approval answer: %w", err)
+	}
 	if resp.StatusCode == http.StatusOK {
 		var ok struct {
 			Code     string `json:"authorization_code"`

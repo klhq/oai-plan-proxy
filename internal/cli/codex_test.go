@@ -204,3 +204,31 @@ func TestLoginDeviceWithoutCodexIsAUsageError(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q; want 2 naming --codex", code, h.stderr.String())
 	}
 }
+
+func TestALoginCodexWithoutAnAccountStoresNothing(t *testing.T) {
+	h := newHarness(t)
+	urls := h.fakeCodexAuth(t)
+	h.saveCredentials(t, signedIn())
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		rw.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(rw).Encode(map[string]any{
+			"access_token": fakeJWT(map[string]any{}), "refresh_token": "refresh-new", "expires_in": 3600,
+			"id_token": fakeJWT(map[string]any{
+				"iss": oauth.Codex.Issuer, "aud": oauth.CodexClientID, "sub": "user-sub-1",
+				"email": "user@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+			}),
+		})
+	}))
+	t.Cleanup(srv.Close)
+	h.client = srv.Client()
+	h.codexOAuth.TokenURL = srv.URL + "/oauth/token"
+
+	done := runAsync(context.Background(), []string{"login", "--codex", "--port", freePort(t)}, h.env())
+	visitCallback(t, nextURL(t, urls, done), nil)
+	code := waitExit(t, done)
+
+	creds, err := h.store(t).Load()
+	if code == 0 || err != nil || creds != signedIn() {
+		t.Fatalf("exit %d, stored %+v, %v; want a failure that keeps the earlier sign-in", code, creds, err)
+	}
+}

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -196,5 +197,51 @@ func TestACallersCacheKeyReachesTheCodexBodyAndHeader(t *testing.T) {
 				t.Fatalf("status %d, session-id %q, body %s", rec.Code, h.Get("session-id"), body)
 			}
 		})
+	}
+}
+
+// rotatingTokens hands out codex sessions; RefreshRejected moves to the
+// second account's token.
+type rotatingTokens struct{ refreshed bool }
+
+func (r *rotatingTokens) AccessToken(context.Context) (auth.Session, error) {
+	if r.refreshed {
+		return auth.Session{AccessToken: "tok-2", Backend: auth.BackendCodex, AccountID: "account-2"}, nil
+	}
+	return auth.Session{AccessToken: "tok-1", Backend: auth.BackendCodex, AccountID: "account-1"}, nil
+}
+
+func (r *rotatingTokens) RefreshRejected(ctx context.Context, _ string) (auth.Session, error) {
+	r.refreshed = true
+	return r.AccessToken(ctx)
+}
+
+func TestACodex401RetriesWithTheRefreshedSessionAndTheSameKey(t *testing.T) {
+	var keys []string
+	u := newHeaderUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get("session-id"))
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		completedStream(w, r)
+	})
+	h := server.New(server.Options{
+		Login:         fakeLogin{state: auth.StateValid},
+		Tokens:        &rotatingTokens{},
+		Upstream:      "http://127.0.0.1:1/v1",
+		CodexUpstream: u.URL + "/backend-api/codex",
+		Client:        u.Client(),
+	})
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"m","input":"hi"}`)))
+
+	_, hdr, body := u.last()
+	if rec.Code != http.StatusOK || hdr.Get("Authorization") != "Bearer tok-2" || hdr.Get("chatgpt-account-id") != "account-2" {
+		t.Fatalf("status %d, retry headers %v", rec.Code, hdr)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || !strings.Contains(body, `"prompt_cache_key":"`+keys[1]+`"`) {
+		t.Fatalf("session-id per attempt %v, retry body %s", keys, body)
 	}
 }

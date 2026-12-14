@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klhq/oai-plan-proxy/internal/auth"
 	"github.com/klhq/oai-plan-proxy/internal/oauth"
 	"github.com/klhq/oai-plan-proxy/internal/store"
 )
@@ -34,6 +35,8 @@ type Options struct {
 	Store     *store.Store
 	Client    *http.Client
 	Endpoints oauth.Endpoints
+	// CodexEndpoints refresh a sign-in on the codex backend.
+	CodexEndpoints oauth.Endpoints
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 	// After waits like time.After. Nil means time.After.
@@ -175,14 +178,18 @@ func (m *Manager) fresh(c store.Credentials) bool {
 // the rotated refresh token before returning, so a crash cannot leave the
 // spent one on disk.
 func (m *Manager) refresh(ctx context.Context, reason string, c store.Credentials) (string, error) {
-	r, err := oauth.Refresh(ctx, m.opts.Client, m.opts.Endpoints, c.ClientID, c.RefreshToken, m.opts.Now())
+	ep := m.opts.Endpoints
+	if c.Backend == auth.BackendCodex {
+		ep = m.opts.CodexEndpoints
+	}
+	r, err := oauth.Refresh(ctx, m.opts.Client, ep, c.ClientID, c.RefreshToken, m.opts.Now())
 	var tokenErr *oauth.TokenError
 	if errors.As(err, &tokenErr) && permanentRefreshErrors[tokenErr.Code] {
 		// Logged once: the stored sign-in loses its refresh token below, so
 		// later attempts stop before reaching this point.
 		m.opts.Logger.Error("sign-in dead", "reason", reason, "error", tokenErr.Code, "hint", SignInHint)
 		// Keep the client ID so the next login is a returning sign-in.
-		dead := store.Credentials{ClientID: c.ClientID, Email: c.Email}
+		dead := store.Credentials{ClientID: c.ClientID, Email: c.Email, Backend: c.Backend}
 		if saveErr := m.opts.Store.Save(dead); saveErr != nil {
 			return "", fmt.Errorf("%w (%s); also failed to record it: %v", ErrSignInDead, tokenErr.Code, saveErr)
 		}
@@ -197,6 +204,13 @@ func (m *Manager) refresh(ctx context.Context, reason string, c store.Credential
 	c.ExpiresAt = r.ExpiresAt
 	if r.IDToken != "" {
 		c.IDToken = r.IDToken
+	}
+	if c.Backend == auth.BackendCodex {
+		// The account can change with the token; keep the old one if the
+		// new token does not name it.
+		if id, err := oauth.AccountID(r.AccessToken); err == nil {
+			c.AccountID = id
+		}
 	}
 	if err := m.opts.Store.Save(c); err != nil {
 		return "", fmt.Errorf("save refreshed tokens: %w", err)

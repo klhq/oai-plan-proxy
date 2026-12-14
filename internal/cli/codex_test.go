@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/klhq/oai-plan-proxy/internal/auth"
+	"github.com/klhq/oai-plan-proxy/internal/cli"
 	"github.com/klhq/oai-plan-proxy/internal/oauth"
+	"github.com/klhq/oai-plan-proxy/internal/store"
 )
 
 func fakeJWT(claims map[string]any) string {
@@ -91,5 +94,25 @@ func TestLoginAfterACodexSignInRegistersANewClient(t *testing.T) {
 	creds, err := h.store(t).Load()
 	if code != 0 || err != nil || creds.Backend != auth.BackendOpenAI || creds.ClientID != "oaiapp_issued" {
 		t.Fatalf("exit %d, stored %+v, %v; stderr: %s", code, creds, err, h.stderr.String())
+	}
+}
+
+func TestLogoutOfACodexSignInDeletesItWithoutRevoking(t *testing.T) {
+	h := newHarness(t)
+	c := signedIn()
+	c.ClientID = oauth.CodexClientID
+	c.Backend = auth.BackendCodex
+	h.saveCredentials(t, c)
+
+	code := cli.Run(context.Background(), []string{"logout"}, h.env())
+
+	if code != 0 {
+		t.Fatalf("exit code = %d; stderr: %s", code, h.stderr.String())
+	}
+	if _, err := h.store(t).Load(); !errors.Is(err, store.ErrNoCredentials) {
+		t.Errorf("Load after logout: err = %v, want ErrNoCredentials", err)
+	}
+	if !strings.Contains(h.stdout.String(), "not revoked") {
+		t.Errorf("stdout does not say the sign-in was not revoked:\n%s", h.stdout.String())
 	}
 }

@@ -224,6 +224,15 @@ func runLogout(ctx context.Context, env Env) int {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
 	}
+	if c.Backend == auth.BackendCodex {
+		// The Codex client offers other tools no documented revocation.
+		if err := st.Delete(); err != nil {
+			fmt.Fprintln(env.Stderr, err)
+			return 1
+		}
+		fmt.Fprintln(env.Stdout, "Signed out. The Codex sign-in was deleted here but not revoked; it ends when its refresh token expires or another sign-in replaces it.")
+		return 0
+	}
 	// A dead sign-in has no refresh token left to revoke.
 	if c.RefreshToken != "" {
 		if err := oauth.Revoke(ctx, env.httpClient(), env.endpoints(), c.ClientID, c.RefreshToken); err != nil {
@@ -436,7 +445,13 @@ func runServe(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
 	}
-	mgr := tokens.New(tokens.Options{Store: st, Client: env.httpClient(), Endpoints: env.endpoints(), Logger: logger})
+	mgr := tokens.New(tokens.Options{
+		Store:          st,
+		Client:         env.httpClient(),
+		Endpoints:      env.endpoints(),
+		CodexEndpoints: env.codexEndpoints(),
+		Logger:         logger,
+	})
 	refreshCtx, stopRefresh := context.WithCancel(ctx)
 	refreshDone := make(chan struct{})
 	go func() {

@@ -58,12 +58,15 @@ type Refreshed struct {
 // token, because the old refresh token is now spent.
 func Refresh(ctx context.Context, client *http.Client, ep Endpoints, clientID, refreshToken string, now time.Time) (Refreshed, error) {
 	// No scope parameter: the docs say omitting it keeps the original grant.
-	tok, err := postToken(ctx, client, ep.TokenURL, url.Values{
+	form := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {clientID},
 		"refresh_token": {refreshToken},
-		"resource":      {ep.Resource},
-	})
+	}
+	if ep.Resource != "" {
+		form.Set("resource", ep.Resource)
+	}
+	tok, err := postToken(ctx, client, ep.TokenURL, form)
 	if err != nil {
 		return Refreshed{}, err
 	}

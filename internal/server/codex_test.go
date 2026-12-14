@@ -1,0 +1,107 @@
+package server_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/klhq/oai-plan-proxy/internal/auth"
+	"github.com/klhq/oai-plan-proxy/internal/server"
+)
+
+// headerUpstream records the last request's URL and headers and answers it
+// with respond.
+type headerUpstream struct {
+	*httptest.Server
+	mu     sync.Mutex
+	url    string
+	header http.Header
+	body   string
+}
+
+func newHeaderUpstream(t *testing.T, respond http.HandlerFunc) *headerUpstream {
+	t.Helper()
+	u := &headerUpstream{}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := new(strings.Builder)
+		if r.Body != nil {
+			buf := make([]byte, 1<<16)
+			n, _ := r.Body.Read(buf)
+			b.Write(buf[:n])
+		}
+		u.mu.Lock()
+		u.url, u.header, u.body = r.URL.RequestURI(), r.Header.Clone(), b.String()
+		u.mu.Unlock()
+		respond(w, r)
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+func (u *headerUpstream) last() (string, http.Header, string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.url, u.header, u.body
+}
+
+// codexProxy serves a codex sign-in for account-1 from u, with the openai
+// upstream pointed at a closed port.
+func codexProxy(u *headerUpstream) http.Handler {
+	return server.New(server.Options{
+		Login:         fakeLogin{state: auth.StateValid},
+		Tokens:        &fakeTokens{current: "tok-1"},
+		Upstream:      "http://127.0.0.1:1/v1",
+		CodexUpstream: u.URL + "/backend-api/codex",
+		Account:       func() (auth.Backend, string) { return auth.BackendCodex, "account-1" },
+		Client:        u.Client(),
+	})
+}
+
+func TestModelsOnCodexAskTheCodexCatalogForTheAccount(t *testing.T) {
+	u := newHeaderUpstream(t, planModels(`{"models":[{"slug":"model-a","visibility":"list"}]}`))
+	rec := httptest.NewRecorder()
+
+	codexProxy(u).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"model-a"`) {
+		t.Fatalf("status %d, body %s", rec.Code, rec.Body.String())
+	}
+	url, h, _ := u.last()
+	if url != "/backend-api/codex/models?client_version=1.0.0" {
+		t.Errorf("upstream URL = %q", url)
+	}
+	if h.Get("chatgpt-account-id") != "account-1" || h.Get("originator") != "oai-plan-proxy" || h.Get("Authorization") != "Bearer tok-1" {
+		t.Errorf("upstream headers = %v", h)
+	}
+}
+
+func TestResponsesOnCodexCarryTheCodexHeaders(t *testing.T) {
+	u := newHeaderUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"output\":[]}}\n\n"))
+	})
+	rec := httptest.NewRecorder()
+	body := `{"model":"model-a","input":"hi"}`
+
+	codexProxy(u).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body)))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s", rec.Code, rec.Body.String())
+	}
+	url, h, _ := u.last()
+	if url != "/backend-api/codex/responses" {
+		t.Errorf("upstream URL = %q", url)
+	}
+	for k, v := range map[string]string{
+		"chatgpt-account-id": "account-1",
+		"originator":         "oai-plan-proxy",
+		"OpenAI-Beta":        "responses=experimental",
+		"Accept":             "text/event-stream",
+	} {
+		if got := h.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+}

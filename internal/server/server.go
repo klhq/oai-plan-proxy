@@ -30,6 +30,12 @@ type Options struct {
 	Tokens TokenSource
 	// Upstream is the API base URL, such as https://api.openai.com/v1.
 	Upstream string
+	// CodexUpstream is the Codex backend base URL, such as
+	// https://chatgpt.com/backend-api/codex.
+	CodexUpstream string
+	// Account reports the stored sign-in's backend and ChatGPT account
+	// for each upstream request. Nil means the openai backend.
+	Account func() (auth.Backend, string)
 	// Client sends upstream requests. It must not set an overall timeout,
 	// because response streams run for minutes.
 	Client *http.Client

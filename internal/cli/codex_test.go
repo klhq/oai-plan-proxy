@@ -116,3 +116,49 @@ func TestLogoutOfACodexSignInDeletesItWithoutRevoking(t *testing.T) {
 		t.Errorf("stdout does not say the sign-in was not revoked:\n%s", h.stdout.String())
 	}
 }
+
+func TestServeWithACodexSignInUsesTheCodexBackend(t *testing.T) {
+	h := newHarness(t)
+	h.vars["OAI_PLAN_PROXY_LOG_FORMAT"] = "json"
+	creds := signedIn()
+	creds.ExpiresAt = time.Now().Add(time.Hour)
+	creds.ClientID = oauth.CodexClientID
+	creds.Backend = auth.BackendCodex
+	creds.AccountID = "account-1"
+	h.saveCredentials(t, creds)
+	seen := make(chan string, 1)
+	codex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case seen <- r.URL.RequestURI() + " " + r.Header.Get("chatgpt-account-id"):
+		default:
+		}
+		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-a","visibility":"list"}]}`))
+	}))
+	t.Cleanup(codex.Close)
+	h.codexUpstream = codex.URL + "/backend-api/codex"
+	addr := freeAddr(t)
+	h.vars["OAI_PLAN_PROXY_LISTEN"] = addr
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runAsync(ctx, []string{"serve"}, h.env())
+	defer stopServe(t, cancel, done)
+	waitForGet(t, "http://"+addr+"/healthz").Body.Close()
+
+	resp, err := http.Get("http://" + addr + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	select {
+	case got := <-seen:
+		if got != "/backend-api/codex/models?client_version=1.0.0 account-1" {
+			t.Fatalf("codex upstream saw %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("codex upstream received no request")
+	}
+	recs := logRecords(t, h.stderr.String(), "listening")
+	if len(recs) != 1 || recs[0]["backend"] != "codex" || recs[0]["upstream"] != h.codexUpstream {
+		t.Fatalf("listening records = %v", recs)
+	}
+}

@@ -39,6 +39,9 @@ type Env struct {
 	HTTPClient *http.Client
 	// Upstream overrides the API base URL. Tests point it at a fake.
 	Upstream string
+	// CodexUpstream overrides the Codex backend base URL. Tests point it at
+	// a fake.
+	CodexUpstream string
 	// Version and Commit are stamped into release builds with -ldflags.
 	Version string
 	Commit  string
@@ -111,6 +114,26 @@ func (env Env) endpoints() oauth.Endpoints {
 		return env.OAuth
 	}
 	return oauth.OpenAI
+}
+
+// codexUpstream is the Codex backend's base URL.
+const codexUpstream = "https://chatgpt.com/backend-api/codex"
+
+func (env Env) codexUpstream() string {
+	if env.CodexUpstream != "" {
+		return env.CodexUpstream
+	}
+	return codexUpstream
+}
+
+// storedAccount reads the stored sign-in's backend and ChatGPT account. With
+// no stored sign-in it reports the openai backend.
+func storedAccount(st *store.Store) (auth.Backend, string) {
+	c, err := st.Load()
+	if err != nil {
+		return auth.BackendOpenAI, ""
+	}
+	return c.Backend, c.AccountID
 }
 
 func (env Env) codexEndpoints() oauth.Endpoints {
@@ -472,9 +495,13 @@ func runServe(ctx context.Context, args []string, env Env) int {
 	}
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Login:    st,
-			Tokens:   mgr,
-			Upstream: env.upstream(),
+			Login:         st,
+			Tokens:        mgr,
+			Upstream:      env.upstream(),
+			CodexUpstream: env.codexUpstream(),
+			// Read per request, so a login while serve runs takes effect
+			// without a restart.
+			Account: func() (auth.Backend, string) { return storedAccount(st) },
 			// No overall timeout: response streams run for minutes. The
 			// caller's context still cancels a stalled request.
 			Client:          &http.Client{Transport: env.httpClient().Transport},
@@ -493,9 +520,15 @@ func runServe(ctx context.Context, args []string, env Env) int {
 	}
 	login := st.State()
 	version, commit := env.build()
+	backend, _ := storedAccount(st)
+	upstream := env.upstream()
+	if backend == auth.BackendCodex {
+		upstream = env.codexUpstream()
+	}
 	logger.Info("listening",
 		"addr", ln.Addr().String(),
-		"upstream", env.upstream(),
+		"backend", string(backend),
+		"upstream", upstream,
 		"strict", *strict,
 		"api_key_set", cfg.APIKey != "",
 		"allow_no_key", cfg.AllowNoKey,

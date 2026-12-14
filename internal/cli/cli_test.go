@@ -222,6 +222,7 @@ type harness struct {
 	codexOAuth     oauth.Endpoints
 	client         *http.Client
 	upstream       string
+	codexUpstream  string
 	// stdoutTap also receives stdout, so a test can read it while a command
 	// is still running.
 	stdoutTap io.Writer
@@ -281,10 +282,11 @@ func (h *harness) env() cli.Env {
 		UserConfigDir: func() (string, error) {
 			panic("tests set OAI_PLAN_PROXY_DATA_DIR")
 		},
-		OAuth:      h.oauth,
-		CodexOAuth: h.codexOAuth,
-		HTTPClient: h.client,
-		Upstream:   h.upstream,
+		OAuth:         h.oauth,
+		CodexOAuth:    h.codexOAuth,
+		HTTPClient:    h.client,
+		Upstream:      h.upstream,
+		CodexUpstream: h.codexUpstream,
 	}
 }
 

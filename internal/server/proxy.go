@@ -22,6 +22,21 @@ type proxy struct {
 	pause pause
 }
 
+// codexClientVersion is the client_version the Codex model catalog is asked
+// with. The catalog leaves out models newer than the version it is given.
+const codexClientVersion = "1.0.0"
+
+// codexOriginator names this proxy to the Codex backend.
+const codexOriginator = "oai-plan-proxy"
+
+// account reports the sign-in's backend and ChatGPT account.
+func (p *proxy) account() (auth.Backend, string) {
+	if p.opts.Account == nil {
+		return auth.BackendOpenAI, ""
+	}
+	return p.opts.Account()
+}
+
 // copyResponse copies an upstream answer's status, Content-Type and body.
 func copyResponse(w http.ResponseWriter, resp *http.Response) {
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
@@ -65,11 +80,27 @@ func (p *proxy) do(ctx context.Context, method, path string, body []byte, tok st
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, p.opts.Upstream+path, rd)
+	backend, account := p.account()
+	base := p.opts.Upstream
+	if backend == auth.BackendCodex {
+		base = p.opts.CodexUpstream
+		if path == "/models" {
+			path += "?client_version=" + codexClientVersion
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, rd)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
+	if backend == auth.BackendCodex {
+		req.Header.Set("chatgpt-account-id", account)
+		req.Header.Set("originator", codexOriginator)
+		if path == "/responses" {
+			req.Header.Set("OpenAI-Beta", "responses=experimental")
+			req.Header.Set("Accept", "text/event-stream")
+		}
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

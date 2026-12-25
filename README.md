@@ -1,3 +1,5 @@
+<img src="assets/logo.png" alt="" width="128">
+
 # oai-plan-proxy
 
 [![CI](https://github.com/klhq/oai-plan-proxy/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/klhq/oai-plan-proxy/actions/workflows/ci.yml)
